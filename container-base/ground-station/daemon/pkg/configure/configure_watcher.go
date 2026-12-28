@@ -6,6 +6,7 @@ import (
 	"ground/data"
 	"ground/model"
 	"os"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/sirupsen/logrus"
@@ -31,6 +32,13 @@ func parseConfigFile(path string) (model.TopoInfo, error) {
 	return ret, nil
 }
 
+func reloadConfiguration(watchPath string) {
+	newConfiguration, err := parseConfigFile(watchPath)
+	if err == nil {
+		data.SetTopoInfo(newConfiguration)
+	}
+}
+
 func InitConfigurationWatcher(watchPath string) {
 	wather, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -40,12 +48,26 @@ func InitConfigurationWatcher(watchPath string) {
 	wather.Add(watchPath)
 	go func() {
 		defer wather.Close()
-		for event := range wather.Events {
-			if event.Op&fsnotify.Write == fsnotify.Write {
-				newConfiguration, err := parseConfigFile(watchPath)
-				if err == nil {
-					data.TopoInfo = newConfiguration
+		// Pick up updates written between InitTopoInfoData and watcher startup.
+		reloadConfiguration(watchPath)
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case event, ok := <-wather.Events:
+				if !ok {
+					return
 				}
+				if event.Op&fsnotify.Write == fsnotify.Write {
+					reloadConfiguration(watchPath)
+				}
+			case _, ok := <-wather.Errors:
+				if !ok {
+					return
+				}
+			case <-ticker.C:
+				// Safety net: fsnotify on bind-mounted files can miss events.
+				reloadConfiguration(watchPath)
 			}
 		}
 	}()

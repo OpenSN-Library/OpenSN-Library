@@ -67,10 +67,15 @@ func watchConfigChange(sigChan chan int, errChan chan error) {
 							continue
 						}
 						_, err = fd.Write(event.Kv.Value)
+						closeErr := fd.Close()
 						if err != nil {
 							errMsg := fmt.Sprintf("Write to File %s Error: %s", configPath, err.Error())
 							logrus.Error(errMsg)
 							continue
+						}
+						if closeErr != nil {
+							errMsg := fmt.Sprintf("Close File %s Error: %s", configPath, closeErr.Error())
+							logrus.Error(errMsg)
 						}
 					} else {
 						os.Remove(configPath)

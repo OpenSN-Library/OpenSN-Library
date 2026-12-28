@@ -183,20 +183,32 @@ func GetInstanceResourceInfo(instanceID string, pid int) (*InstanceResouceRaw, e
 	memPath := path.Join(pathBase, "memory.current")
 	swapPath := path.Join(pathBase, "memory.swap.current")
 
+	// In rootless/namespace mode (and whenever container cgroups are not
+	// created) the cgroup files are absent. Return zeroed stats instead of
+	// spamming the daemon log every monitor interval.
 	mem, err := readUint64(memPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return &InstanceResouceRaw{}, nil
+		}
 		errMsg := fmt.Sprintf("Read Memory Usage Of %s Error: %s", instanceID, err.Error())
 		logrus.Warn(errMsg)
 		return nil, err
 	}
 	swap, err := readUint64(swapPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return &InstanceResouceRaw{}, nil
+		}
 		errMsg := fmt.Sprintf("Read Swap Usage Of %s Error: %s", instanceID, err.Error())
 		logrus.Warn(errMsg)
 		return nil, err
 	}
 	cpuUsage, err := readCpuUsage(cpuPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return &InstanceResouceRaw{}, nil
+		}
 		errMsg := fmt.Sprintf("Read Cpu Usage Of %s Error: %s", instanceID, err.Error())
 		logrus.Warn(errMsg)
 		return nil, err
