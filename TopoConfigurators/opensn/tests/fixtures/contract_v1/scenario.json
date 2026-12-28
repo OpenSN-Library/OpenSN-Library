@@ -1,0 +1,13 @@
+{
+  "format": "opensn.example/1",
+  "scenario_id": "two-satellites",
+  "link": {
+    "logical_id": "isl-A-B",
+    "generation": 1,
+    "endpoints": ["sat-A", "sat-B"],
+    "initial": [
+      {"connect": true, "delay_us": 1000, "loss_1e4": 0, "rate_Bps": 1000000},
+      {"connect": true, "delay_us": 2000, "loss_1e4": 0, "rate_Bps": 1000000}
+    ]
+  }
+}

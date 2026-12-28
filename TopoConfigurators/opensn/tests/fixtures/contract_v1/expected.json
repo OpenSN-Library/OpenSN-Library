@@ -1,0 +1,7 @@
+[
+  {"seq":1,"offset_ns":0,"event_id":null,"puts":{"/node_0/link_parameter/e0000001":{"bandwidth":1000000,"connect":1,"delay":1500,"loss":150},"/position/a0000001":{"altitude":550000.0,"latitude":0.1,"longitude":0.2}}},
+  {"seq":2,"offset_ns":10000000,"event_id":null,"puts":{}},
+  {"seq":3,"offset_ns":20000000,"event_id":"fault-1","puts":{"/node_0/link_parameter/e0000001":{"bandwidth":1000000,"connect":0,"delay":1500,"loss":150},"/node_1/link_parameter/e0000001":{"bandwidth":1000000,"connect":0,"delay":2000,"loss":0}}},
+  {"seq":4,"offset_ns":60000000,"event_id":"restore-1","puts":{"/node_0/link_parameter/e0000001":{"bandwidth":1000000,"connect":1,"delay":1500,"loss":150},"/node_1/link_parameter/e0000001":{"bandwidth":1000000,"connect":1,"delay":2000,"loss":0}}},
+  {"seq":5,"offset_ns":60000000,"event_id":null,"puts":{"/node_1/link_parameter/e0000001":{"bandwidth":2000000,"connect":1,"delay":2000,"loss":0}}}
+]

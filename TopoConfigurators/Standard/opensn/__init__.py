@@ -1,15 +1,29 @@
 """OpenSN Python SDK（纯 etcd 版）。
 
-只通过 etcd 读写实体，不调用 daemon 的 HTTP 接口。对外入口见 :class:`opensn.client.OpenSN`。
+手动版实体/资源接口保持兼容，并新增声明式 SDK：
+- 合同与轨迹校验：opensn.declarative.contract
+- 本地 Base/Draft/View/Plan：opensn.declarative.workspace
+- etcd v3 控制面（模式/Lease/owner/head/回执）：opensn.declarative.control
+- 回放器与离线产物：opensn.declarative.replay
 """
 
 from .client import OpenSN
 from .errors import (
+    CommitFailed,
     Conflict,
+    ContractError,
+    DirtyWorkspace,
     EtcdError,
+    FieldConflict,
+    IdReuse,
+    Locked,
     NotFound,
     NotReady,
+    NotSynced,
     OpenSNError,
+    RebaseConflict,
+    TooLarge,
+    UnknownResult,
     Unsupported,
     ValidationError,
 )
@@ -27,6 +41,62 @@ from .schema.entities import (
     ShellInfo,
 )
 from .step import Step, Steps
+from .declarative.contract import (
+    Binding,
+    FrameUpdate,
+    Scenario,
+    TraceValidator,
+    check_cases,
+    convert_link_row,
+    load_inputs,
+    parse_binding,
+    parse_scenario,
+    plan_trace,
+)
+from .declarative.workspace import (
+    BaseState,
+    CommitResult,
+    Draft,
+    Plan,
+    View,
+    Workspace,
+    decode_value,
+    encode_value,
+)
+from .declarative.etcdstore import (
+    Compare,
+    Delete,
+    EtcdStore,
+    KeyMeta,
+    PythonEtcdStore,
+    Put,
+    TxnResult,
+    create,
+    lease,
+    mod,
+    value,
+    version,
+)
+from .declarative.memory_etcd import MemoryEtcd
+from .declarative.control import (
+    CONTROL_ROOT,
+    ControlPlane,
+    Controller,
+    MODE_KEY,
+    OWNER_KEY,
+    SessionLease,
+    ack_key,
+    ack_prefix,
+    head_key,
+    receipt_key,
+)
+from .declarative.replay import (
+    OfflineArtifact,
+    ReplayResult,
+    ReplayRunner,
+    compile_scenario,
+    iter_trace_file,
+)
 
 __all__ = [
     "OpenSN",
@@ -37,6 +107,16 @@ __all__ = [
     "NotReady",
     "EtcdError",
     "Unsupported",
+    "ContractError",
+    "NotSynced",
+    "DirtyWorkspace",
+    "RebaseConflict",
+    "FieldConflict",
+    "TooLarge",
+    "IdReuse",
+    "Locked",
+    "CommitFailed",
+    "UnknownResult",
     "Node",
     "Instance",
     "Link",
@@ -50,6 +130,52 @@ __all__ = [
     "ShellInfo",
     "Step",
     "Steps",
+    "Workspace",
+    "BaseState",
+    "Draft",
+    "View",
+    "Plan",
+    "CommitResult",
+    "encode_value",
+    "decode_value",
+    "Controller",
+    "ControlPlane",
+    "SessionLease",
+    "CONTROL_ROOT",
+    "MODE_KEY",
+    "OWNER_KEY",
+    "head_key",
+    "receipt_key",
+    "ack_key",
+    "ack_prefix",
+    "PythonEtcdStore",
+    "EtcdStore",
+    "MemoryEtcd",
+    "Compare",
+    "Put",
+    "Delete",
+    "TxnResult",
+    "KeyMeta",
+    "version",
+    "create",
+    "mod",
+    "value",
+    "lease",
+    "Binding",
+    "Scenario",
+    "TraceValidator",
+    "FrameUpdate",
+    "plan_trace",
+    "parse_scenario",
+    "parse_binding",
+    "load_inputs",
+    "convert_link_row",
+    "check_cases",
+    "OfflineArtifact",
+    "ReplayRunner",
+    "ReplayResult",
+    "compile_scenario",
+    "iter_trace_file",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

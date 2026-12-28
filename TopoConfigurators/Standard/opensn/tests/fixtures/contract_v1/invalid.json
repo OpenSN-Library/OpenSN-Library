@@ -1,0 +1,14 @@
+[
+  {"name":"unknown entity","path":["frames",0,"state",1,"id"],"value":"missing","error":"UnknownID"},
+  {"name":"stale link generation","path":["frames",2,"event","generation"],"value":2,"error":"StaleGeneration"},
+  {"name":"invalid side","path":["frames",0,"state",1,"side"],"value":2,"error":"InvalidSide"},
+  {"name":"duplicate event id","path":["frames",3,"event","event_id"],"value":"fault-1","error":"DuplicateEvent"},
+  {"name":"clock went backwards","path":["frames",4,"offset_ns"],"value":50000000,"error":"TimeOrder"},
+  {"name":"frame missing","path":["frames",4,"seq"],"value":6,"error":"SequenceGap"},
+  {"name":"loss outside range","path":["frames",0,"state",2,"set","loss_1e4"],"value":10001,"error":"BadUnit"},
+  {"name":"wrong scenario binding","path":["binding","scenario_id"],"value":"different","error":"BindingMismatch"},
+  {"name":"same-host asymmetry unsupported","path":["binding","instances","sat-B","node_index"],"value":0,"error":"UnsupportedSide"},
+  {"name":"interface-down not provided by this adapter","path":["frames",2,"event","kind"],"value":"interface.down","error":"UnsupportedEvent"},
+  {"name":"mutating connectivity as a sample","path":["frames",1,"state",0,"set"],"value":{"connect":false},"error":"InvalidField"},
+  {"name":"unmarked overlapping writes","path":["frames",0,"state",2,"set"],"value":{"delay_us":1600},"error":"FieldConflict"}
+]

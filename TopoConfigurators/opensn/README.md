@@ -1,3 +1,26 @@
+## 声明式 SDK 与实验控制器（v0.2）
+
+在保留下列手动版 API 的同时，新增 `opensn.declarative`：
+
+- `contract`：场景/绑定/轨迹校验与契约错误码（兼容 OpenSN-contract-kit cases）
+- `workspace`：Base / Draft / View / Plan，本地零 I/O 声明与差量计划
+- `control`：`/opensn/control/v1` 模式、Lease、owner、head、receipt、单写者事务守卫
+- `replay`：离线产物、流式轨迹与按单调时钟回放
+
+详见 [声明式 SDK 实现说明](../../docs/sdk-doc/Declarative-SDK-zh.md)。
+
+```python
+from opensn import Controller, OfflineArtifact, ReplayRunner
+
+artifact = OfflineArtifact.from_case_dir("cases")
+ctl = Controller.connect_etcd(["127.0.0.1:2379"])
+ctl.acquire("run-1")
+ctl.sync()
+ReplayRunner(ctl, artifact).run(checkpoint=True, handoff=True)
+```
+
+---
+
 # opensn（纯 etcd 版 SDK）
 
 OpenSN 的 Python SDK。**只连 etcd，不调用 daemon 的任何 HTTP 接口。**

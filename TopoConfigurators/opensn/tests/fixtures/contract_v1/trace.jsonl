@@ -1,0 +1,5 @@
+{"seq":1,"offset_ns":0,"state":[{"kind":"position","id":"sat-A","lat_nrad":100000000,"lon_nrad":200000000,"alt_mm":550000000},{"kind":"link","id":"isl-A-B","generation":1,"side":0,"set":{"delay_us":1500}},{"kind":"link","id":"isl-A-B","generation":1,"side":0,"set":{"loss_1e4":150}}]}
+{"seq":2,"offset_ns":10000000,"state":[{"kind":"link","id":"isl-A-B","generation":1,"side":0,"set":{"delay_us":1500}}]}
+{"seq":3,"offset_ns":20000000,"state":[],"event":{"event_id":"fault-1","kind":"link.connectivity","id":"isl-A-B","generation":1,"connect":false}}
+{"seq":4,"offset_ns":60000000,"state":[],"event":{"event_id":"restore-1","kind":"link.connectivity","id":"isl-A-B","generation":1,"connect":true}}
+{"seq":5,"offset_ns":60000000,"state":[{"kind":"link","id":"isl-A-B","generation":1,"side":1,"set":{"rate_Bps":2000000}}]}

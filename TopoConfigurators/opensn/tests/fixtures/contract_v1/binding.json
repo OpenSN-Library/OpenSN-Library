@@ -1,0 +1,8 @@
+{
+  "scenario_id": "two-satellites",
+  "instances": {
+    "sat-A": {"instance_id": "a0000001", "node_index": 0},
+    "sat-B": {"instance_id": "b0000002", "node_index": 1}
+  },
+  "links": {"isl-A-B": {"link_id": "e0000001", "generation": 1}}
+}
