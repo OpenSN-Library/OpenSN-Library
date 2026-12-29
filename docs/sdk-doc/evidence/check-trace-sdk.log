@@ -1,0 +1,13 @@
+PASS 5 frames match expected physical payloads
+PASS unknown entity -> UnknownID
+PASS stale link generation -> StaleGeneration
+PASS invalid side -> InvalidSide
+PASS duplicate event id -> DuplicateEvent
+PASS clock went backwards -> TimeOrder
+PASS frame missing -> SequenceGap
+PASS loss outside range -> BadUnit
+PASS wrong scenario binding -> BindingMismatch
+PASS same-host asymmetry unsupported -> UnsupportedSide
+PASS interface-down not provided by this adapter -> UnsupportedEvent
+PASS mutating connectivity as a sample -> InvalidField
+PASS unmarked overlapping writes -> FieldConflict

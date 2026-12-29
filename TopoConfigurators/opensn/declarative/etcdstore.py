@@ -165,12 +165,27 @@ class PythonEtcdStore:
         self._client = None
 
     # ---- 读取 ----
-    def _range(self, start: bytes, end: Optional[bytes], revision: Optional[int] = None):
+    def _range(
+        self,
+        start: bytes,
+        end: Optional[bytes],
+        revision: Optional[int] = None,
+        *,
+        keys_only: bool = False,
+        limit: int = 0,
+    ):
         client = self.client
         self.rpc_count += 1
         try:
             if hasattr(client, "kvstub") and hasattr(client, "_build_get_range_request"):
-                req = client._build_get_range_request(key=start, range_end=end)
+                req = client._build_get_range_request(
+                    key=start,
+                    range_end=end,
+                    keys_only=keys_only,
+                    limit=(int(limit) if limit else None),
+                    sort_order="ascend",
+                    sort_target="key",
+                )
                 if revision is not None:
                     req.revision = int(revision)
                 return client.kvstub.Range(
@@ -180,9 +195,15 @@ class PythonEtcdStore:
                     metadata=getattr(client, "metadata", None),
                 )
             # 其它兼容客户端（如更新 fork）可能已支持 get_range_response
+            kwargs = {}
             if revision is not None:
-                return client.get_range_response(start, end, revision=int(revision))
-            return client.get_range_response(start, end)
+                kwargs["revision"] = int(revision)
+            if keys_only:
+                kwargs["keys_only"] = True
+            if limit:
+                kwargs["limit"] = int(limit)
+            kwargs.setdefault("sort_order", "ascend")
+            return client.get_range_response(start, end, **kwargs)
         except Exception as exc:
             raise EtcdError(str(exc)) from exc
 
@@ -219,6 +240,41 @@ class PythonEtcdStore:
         items = [self._kv_to_entry(kv) for kv in list(getattr(resp, "kvs", []) or [])]
         items.sort(key=lambda item: item[0].encode("utf-8"))
         return items
+
+    def iter_prefix_keys(self, prefix: str, revision: Optional[int] = None, page_limit: int = 128) -> List[str]:
+        """按分页只读键名，避免单个 Range 响应超过 etcd 4 MiB 限制。"""
+        page_limit = max(1, int(page_limit))
+        if prefix == "":
+            cursor: bytes = b"\x00"
+            end: Optional[bytes] = b"\x00"
+        else:
+            prefix_b = to_bytes(prefix)
+            cursor = prefix_b
+            end = prefix_end(prefix_b)
+        keys: List[str] = []
+        seen = set()
+        while True:
+            resp = self._range(cursor, end, revision, keys_only=True, limit=page_limit)
+            kvs = list(getattr(resp, "kvs", []) or [])
+            if not kvs:
+                break
+            last_key = None
+            for kv in kvs:
+                raw_key = getattr(kv, "key", b"")
+                key = raw_key.decode("utf-8", "replace") if isinstance(raw_key, bytes) else str(raw_key)
+                if key not in seen:
+                    seen.add(key)
+                    keys.append(key)
+                last_key = raw_key if isinstance(raw_key, bytes) else key.encode("utf-8")
+            more = bool(getattr(resp, "more", False))
+            if not more and len(kvs) < page_limit:
+                break
+            if last_key is None or last_key + b"\x00" == cursor:
+                break
+            cursor = last_key + b"\x00"
+            if end is not None and end != b"\x00" and cursor >= end:
+                break
+        return keys
 
     def current_revision(self, anchor: str = "/opensn/control/v1/mode") -> int:
         anchor_b = to_bytes(anchor)

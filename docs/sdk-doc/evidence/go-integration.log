@@ -1,0 +1,13 @@
+# temporary etcd endpoint http://127.0.0.1:53063
+$ go test -count=1 ./pkg/control -run TestEtcdStoreControllerIntegration -v
+=== RUN   TestEtcdStoreControllerIntegration
+--- PASS: TestEtcdStoreControllerIntegration (2.44s)
+PASS
+ok  	NodeDaemon/pkg/control	2.443s
+rc=0
+$ go test -vet=off -count=1 ./pkg/handler -run TestHTTPManualWriteGuardAndDelayedStaleRequest -v
+=== RUN   TestHTTPManualWriteGuardAndDelayedStaleRequest
+--- PASS: TestHTTPManualWriteGuardAndDelayedStaleRequest (0.02s)
+PASS
+ok  	NodeDaemon/pkg/handler	0.026s
+rc=0

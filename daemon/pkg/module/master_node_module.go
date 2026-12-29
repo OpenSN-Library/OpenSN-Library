@@ -31,6 +31,8 @@ func RegisterHandlers(r *gin.Engine) {
 	platform.GET("/address/code_server", handler.GetCodeServerAddress)
 	platform.GET("/status", handler.GetPlatformStatus)
 	platform.GET("/time", handler.GetUnixTimestampMillis)
+	api.GET("/control/status", handler.ControlStatusHandler)
+	api.POST("/control/init", handler.ControlInitHandler)
 
 	emulate := api.Group("/emulation")
 	emulate.POST("/update", handler.ConfigEmulationHandler)
@@ -120,6 +122,7 @@ func masterDaemonFunc(sigChann chan int, errChann chan error) {
 	}
 
 	r.Use(cors.Default())
+	r.Use(handler.ControlWriteGuardMiddleware())
 	RegisterHandlers(r)
 	RegisterStatics(r)
 	srv := &http.Server{

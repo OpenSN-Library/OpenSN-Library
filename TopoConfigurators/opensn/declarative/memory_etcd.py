@@ -199,6 +199,23 @@ class MemoryEtcd:
             hook(prefix, revision)
         return result
 
+    def iter_prefix_keys(self, prefix: str, revision: Optional[int] = None, page_limit: int = 128) -> List[str]:
+        with self.lock:
+            self.rpc_count += 1
+            self.get_count += 1
+            self._expire_locked()
+            if revision is None:
+                keys = [k for k in self._data if k.startswith(prefix)]
+            else:
+                rev = int(revision)
+                all_keys = set(self._history) | set(self._data)
+                keys = [k for k in all_keys if k.startswith(prefix) and self._history_lookup_locked(k, rev) is not None]
+            result = sorted(keys, key=lambda k: k.encode("utf-8"))
+            hook = self.on_get_prefix
+        if hook is not None:
+            hook(prefix, revision)
+        return result
+
     def current_revision(self, anchor: str = "/opensn/control/v1/mode") -> int:
         with self.lock:
             self.rpc_count += 1

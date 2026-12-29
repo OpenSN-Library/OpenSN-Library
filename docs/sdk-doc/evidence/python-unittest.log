@@ -1,0 +1,120 @@
+test_python_etcd_store_adapter_against_fake_raw_client (opensn.tests.test_declarative.AdapterTests) ... ok
+test_fixture_matches_expected_and_invalid (opensn.tests.test_declarative.ContractTests) ... ok
+test_invalid_cases_raise_exact_codes (opensn.tests.test_declarative.ContractTests) ... ok
+test_same_timestamp_keeps_order_and_asymmetric_sides (opensn.tests.test_declarative.ContractTests) ... ok
+test_units_and_physical_keys (opensn.tests.test_declarative.ContractTests) ... ok
+test_ack_wait_unsupported_by_legacy_daemon_and_supported_when_enabled (opensn.tests.test_declarative.ControlTests) ... ok
+test_checkpoint_persists_progress_and_unique_receipts (opensn.tests.test_declarative.ControlTests) ... ok
+test_commit_is_atomic_with_head_and_receipt_same_revision (opensn.tests.test_declarative.ControlTests) ... ok
+test_competing_controllers_and_takeover_requires_expired_owner (opensn.tests.test_declarative.ControlTests) ... ok
+test_data_conflict_does_not_overwrite_and_keeps_draft (opensn.tests.test_declarative.ControlTests) ... ok
+test_empty_commit_is_zero_requests_and_no_claims (opensn.tests.test_declarative.ControlTests) ... ok
+test_handoff_blocked_by_pending_unknown_then_allowed (opensn.tests.test_declarative.ControlTests) ... ok
+test_lease_expiry_fences_old_writer_and_takeover_uses_new_epoch (opensn.tests.test_declarative.ControlTests) ... ok
+test_lease_keepalive_extends_deadline_and_lost_blocks_commit (opensn.tests.test_declarative.ControlTests) ... ok
+test_lost_response_unknown_then_resolve_is_idempotent (opensn.tests.test_declarative.ControlTests) ... ok
+test_manual_web_transaction_guard_and_aba (opensn.tests.test_declarative.ControlTests) ... ok
+test_manual_with_unexpected_owner_rejected (opensn.tests.test_declarative.ControlTests) ... ok
+test_plan_frozen_and_client_binding (opensn.tests.test_declarative.ControlTests) ... ok
+test_reserved_control_key_write_rejected (opensn.tests.test_declarative.ControlTests) ... ok
+test_retry_same_op_id_after_lost_response_no_double_apply (opensn.tests.test_declarative.ControlTests) ... ok
+test_uninitialized_mode_rejects_write (opensn.tests.test_declarative.ControlTests) ... ok
+test_controller_stage_validation_and_no_implicit_commit_on_close (opensn.tests.test_declarative.ReplayTests) ... ok
+test_event_without_state_change_is_still_persisted (opensn.tests.test_declarative.ReplayTests) ... ok
+test_five_frame_replay_matches_expected_writes_and_progress (opensn.tests.test_declarative.ReplayTests) ... ok
+test_plan_id_is_stable_semantics_across_controllers (opensn.tests.test_declarative.ReplayTests) ... ok
+test_replay_invalid_trace_fails_before_network (opensn.tests.test_declarative.ReplayTests) ... ok
+test_replay_is_repeatable_on_fresh_store_and_handoff_checkpoint (opensn.tests.test_declarative.ReplayTests) ... ok
+test_replay_runner_schedule_speed_and_final_state (opensn.tests.test_declarative.ReplayTests) ... ok
+test_local_reads_declare_plan_discard_zero_rpc (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_plan_requires_sync_and_missing_does_not_fetch (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_plan_too_large_fails_before_network (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_rebase_delete_vs_modify_and_replace_conflict (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_rebase_field_conflict_keeps_intent (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_snapshot_reads_all_prefixes_at_same_revision (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_sync_dirty_requires_explicit_rebase_or_discard (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_workspace_commit_atomic_and_delete_tombstone (opensn.tests.test_declarative.WorkspaceTests) ... ok
+test_delete_instance_config_and_position (opensn.tests.test_editing.TestEditing) ... ok
+test_instance_update_merges_fields (opensn.tests.test_editing.TestEditing) ... ok
+test_instance_update_rejects_identity_and_placement (opensn.tests.test_editing.TestEditing) ... ok
+test_kv_cas_update (opensn.tests.test_editing.TestEditing) ... ok
+test_link_update_preserves_per_record_node_index (opensn.tests.test_editing.TestEditing) ... ok
+test_link_update_rejects_topology_fields (opensn.tests.test_editing.TestEditing) ... ok
+test_remove_instance_type (opensn.tests.test_editing.TestEditing) ... ok
+test_remove_link_parameter (opensn.tests.test_editing.TestEditing) ... ok
+test_side_specific_parameters (opensn.tests.test_editing.TestEditing) ... ok
+test_create_instance_respects_charge_flag (opensn.tests.test_flow.TestFlow) ... ok
+test_custom_placement (opensn.tests.test_flow.TestFlow) ... ok
+test_kv_channel (opensn.tests.test_flow.TestFlow) ... ok
+test_link_set_writes_full_table_and_both_sides (opensn.tests.test_flow.TestFlow) ... ok
+test_push_config_accepts_arbitrary_content (opensn.tests.test_flow.TestFlow) ... ok
+test_shell_accepts_custom_command (opensn.tests.test_flow.TestFlow) ... ok
+test_shell_roundtrip (opensn.tests.test_flow.TestFlow) ... ok
+test_start_sets_flags_and_parameters (opensn.tests.test_flow.TestFlow) ... ok
+test_step_queues_link_writes (opensn.tests.test_flow.TestFlow) ... ok
+test_steps_commit_positions (opensn.tests.test_flow.TestFlow) ... ok
+test_deploy_places_instances_and_links (opensn.tests.test_provisioning.TestProvisioning) ... ok
+test_dry_run_writes_nothing (opensn.tests.test_provisioning.TestProvisioning) ... ok
+test_unknown_type_fails_before_any_write (opensn.tests.test_provisioning.TestProvisioning) ... ok
+test_lost_response_once_and_superseded_receipt_does_not_overwrite_base (opensn.tests.test_review_p0.P01OperationIdentityTests) ... ok
+test_lost_response_retry_same_frozen_plan_applies_once (opensn.tests.test_review_p0.P01OperationIdentityTests) ... ok
+test_start_stop_start_get_distinct_operation_ids (opensn.tests.test_review_p0.P01OperationIdentityTests) ... ok
+test_discard_rolls_back_staged_frame (opensn.tests.test_review_p0.P02PreviewStagingTests) ... ok
+test_invalid_frame_leaves_no_partial_state (opensn.tests.test_review_p0.P02PreviewStagingTests) ... ok
+test_plan_is_preview_only_and_preserves_event_metadata (opensn.tests.test_review_p0.P02PreviewStagingTests) ... ok
+test_uncommitted_event_blocks_next_frame_and_plan_is_tamper_proof (opensn.tests.test_review_p0.P02PreviewStagingTests) ... ok
+test_lost_frame3_resolve_then_checkpoint_keeps_head_seq3 (opensn.tests.test_review_p0.P03RecoveryTests) ... ok
+test_replay_runner_resumes_skips_history_and_checks_binding (opensn.tests.test_review_p0.P03RecoveryTests) ... ok
+test_takeover_resumes_frame4_without_rewriting_initial_topology (opensn.tests.test_review_p0.P03RecoveryTests) ... ok
+test_batches_are_isolated_between_clients (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_competing_deploy_last_slot_accepts_at_most_one (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_explicit_zero_capacity_node_rejected (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_instance_start_method_and_json_field (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_legacy_success_still_works_in_manual_mode (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_legacy_writes_rejected_when_managed_or_owned (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_manual_mode_allows_app_prefix_and_rejects_reserved (opensn.tests.test_review_p04.LegacyWriteGuardTests) ... ok
+test_incremental_validator_does_not_scan_all_links (opensn.tests.test_review_p1.CrossLanguageContractTests) ... ok
+test_int64_and_event_type_unified (opensn.tests.test_review_p1.CrossLanguageContractTests) ... ok
+test_physical_key_collision_rejected (opensn.tests.test_review_p1.CrossLanguageContractTests) ... ok
+test_controller_sync_reads_head_at_same_snapshot_revision (opensn.tests.test_review_p1.HeadSnapshotTests) ... ok
+test_cross_host_event_waits_for_all_affected_nodes (opensn.tests.test_review_p1.ReceiptTests) ... ok
+test_rejects_wrong_generation_wrong_op_and_failed_ack (opensn.tests.test_review_p1.ReceiptTests) ... ok
+test_replay_wait_acks_unsupported_before_any_commit (opensn.tests.test_review_p1.ReceiptTests) ... ok
+test_strict_mode_without_consumer_rejects_before_business_write (opensn.tests.test_review_p1.ReceiptTests) ... ok
+test_compaction_discards_partial_and_retries (opensn.tests.test_review_p1.SnapshotTests) ... ok
+test_delete_and_recreate_between_pagination_reads (opensn.tests.test_review_p1.SnapshotTests) ... ok
+test_five_one_mib_values_same_prefix_sync (opensn.tests.test_review_p1.SnapshotTests) ... ok
+test_lost_final_shard_response_resolve_is_idempotent (opensn.tests.test_review_shards.ShardTests) ... ok
+test_new_controller_resumes_partial_shards_from_manifest (opensn.tests.test_review_shards.ShardTests) ... ok
+test_sixty_positions_fit_and_sixty_one_too_large_by_default (opensn.tests.test_review_shards.ShardTests) ... ok
+test_sixty_six_positions_sharded_complete_and_local_versions (opensn.tests.test_review_shards.ShardTests) ... ok
+test_instance_roundtrip (opensn.tests.test_schema.TestSchema) ... ok
+test_link_arrays_are_fixed_length_2 (opensn.tests.test_schema.TestSchema) ... ok
+test_node_base64_addresses (opensn.tests.test_schema.TestSchema) ... ok
+test_position_degrees (opensn.tests.test_schema.TestSchema) ... ok
+test_permanent_conflict_raises (opensn.tests.test_store.TestStore) ... ok
+test_watch_updates_local_mirror (opensn.tests.test_store.TestStore) ... ok
+test_bad_sizes (opensn.tests.test_units.TestUnits) ... ok
+test_link_units (opensn.tests.test_units.TestUnits) ... ok
+test_parse_sizes (opensn.tests.test_units.TestUnits) ... ok
+test_batch_dedupes_and_chunks (opensn.tests.test_write.TestWrite) ... ok
+test_skip_unchanged (opensn.tests.test_write.TestWrite) ... ok
+test_stale_cas_retries_and_wins (opensn.tests.test_write.TestWrite) ... ok
+
+----------------------------------------------------------------------
+Ran 102 tests in 39.185s
+
+OK
+test_one_step (tests.test_standard_smoke.TestStandardSmoke) ... ok
+test_existing_addresses_are_preserved (tests.test_standard_fixes.TestEnsureLinkAddresses) ... ok
+test_setup_assigns_static_vlink_addresses_and_pushes_configs (tests.test_standard_fixes.TestEnsureLinkAddresses) ... ok
+test_txn_deletes_tuple_response (tests.test_standard_fixes.TestTupleTransactionCompat) ... ok
+test_txn_puts_failure_returns_zero (tests.test_standard_fixes.TestTupleTransactionCompat) ... ok
+test_txn_puts_reads_revision_from_tuple_response (tests.test_standard_fixes.TestTupleTransactionCompat) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 3.056s
+
+OK
+平台就绪：1 台机器，2 个已启动实例，补链路地址 0 条，下发配置 2 份
+平台就绪：1 台机器，3 个已启动实例，补链路地址 2 条，下发配置 3 份

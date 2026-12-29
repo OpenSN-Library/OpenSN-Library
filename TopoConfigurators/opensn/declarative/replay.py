@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from ..errors import ContractError, Unsupported
 from .contract import (
@@ -23,6 +24,14 @@ from .contract import (
 from .workspace import CommitResult
 
 COMPILER_VERSION = "opensn-contract/1"
+
+
+def frames_digest(frames: Sequence[Mapping[str, Any]]) -> str:
+    h = hashlib.sha256()
+    for frame in frames:
+        h.update(json.dumps(frame, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
 
 
 @dataclass
@@ -64,6 +73,7 @@ class OfflineArtifact:
     ) -> "OfflineArtifact":
         artifact = cls(dict(scenario_raw), dict(binding_raw), [dict(f) for f in frames], dict(metadata))
         artifact.validate()
+        artifact.metadata.setdefault("frames_digest", frames_digest(artifact.frames))
         return artifact
 
     @classmethod
@@ -90,11 +100,7 @@ def compile_scenario(
     scenario_version: Optional[str] = None,
     compiler_version: str = COMPILER_VERSION,
 ) -> OfflineArtifact:
-    """离线生成器入口。
-
-    核心 SDK 不导入 ephem；调用者可直接提供预计算好的 scenario/binding/frames，
-    或通过 orbit_source/failure_source 回调提供额外的确定性事件。这里保持纯本地。
-    """
+    """离线生成器入口。核心 SDK 不导入 ephem。"""
     if not isinstance(spec, dict):
         raise ContractError("InvalidField", "spec must be a dict")
     data = dict(spec)
@@ -174,6 +180,9 @@ class ReplayResult:
     frames: List[FrameReplayRecord] = field(default_factory=list)
     checkpoint: Optional[CommitResult] = None
     handed_off: bool = False
+    skipped_frames: List[int] = field(default_factory=list)
+    late_before_ms: Optional[float] = None
+    late_after_ms: Optional[float] = None
 
     @property
     def late_frames(self) -> List[FrameReplayRecord]:
@@ -215,14 +224,39 @@ class ReplayRunner:
     ) -> ReplayResult:
         ctl = self.controller
         artifact = self.artifact
-        # 本地校验输入并初始化逻辑视图（无网络）
+        input_frames = list(frames) if frames is not None else list(artifact.frames)
+        # 声明逻辑场景/绑定：已有持久进度时只恢复校验器状态，不重写初始拓扑。
         ctl.declare(initial_state=artifact.scenario_raw, binding=artifact.binding_raw)
-        seq_frames = list(frames) if frames is not None else list(artifact.frames)
-        # 先做一次纯本地全量校验，错误在回放开始前抛出
-        plan_trace(artifact.scenario_raw, artifact.binding_raw, seq_frames)
+        if getattr(ctl, "_needs_recovery", False):
+            ctl.recover_frames(artifact.frames)
+        committed_seq = int(getattr(ctl, "committed_seq", 0) or 0)
+        skipped: List[int] = []
+        remaining: List[Dict[str, Any]] = []
+        for frame in input_frames:
+            seq = frame.get("seq") if isinstance(frame, dict) else None
+            if isinstance(seq, int) and seq <= committed_seq:
+                skipped.append(seq)
+                continue
+            remaining.append(frame)
+        # 仅在输入帧与离线产物摘要不一致时重新校验（避免对已验证产物重复规划）；
+        # 被篡改/自建且未验证的帧仍在提交前做克隆状态全量校验。
+        digest_matches = artifact.metadata.get("frames_digest") == frames_digest(input_frames)
+        if not digest_matches:
+            validator = getattr(ctl, "_validator", None)
+            if validator is not None:
+                tester = validator.clone()
+                for frame in remaining:
+                    tester.apply(frame)
+            else:
+                plan_trace(artifact.scenario_raw, artifact.binding_raw, remaining)
+        if wait_acks and not getattr(ctl, "supports_acks", False):
+            for frame in remaining:
+                event = frame.get("event") if isinstance(frame, dict) else None
+                if event or (isinstance(frame, dict) and frame.get("requires_ack")):
+                    raise Unsupported("strict replay requires daemon execution acknowledgements")
         start = float(start_monotonic if start_monotonic is not None else self.monotonic())
-        out = ReplayResult()
-        for frame in seq_frames:
+        out = ReplayResult(skipped_frames=skipped)
+        for frame in remaining:
             update = ctl.stage(frame)
             plan = ctl.plan()
             offset_ns = int(frame["offset_ns"])

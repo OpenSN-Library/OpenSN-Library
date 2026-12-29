@@ -69,6 +69,10 @@ func GetLinkList(nodeIndex int) ([]model.Link, error) {
 }
 
 func AddLinkInfo(nodeIndex int, linkInfo *model.LinkBase) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	linkInfoKeyBase := fmt.Sprintf(key.NodeLinkListKeyTemplate, nodeIndex)
 	linkInfoKey := fmt.Sprintf("%s/%s", linkInfoKeyBase, linkInfo.GetLinkID())
 	linkSeq, err := json.Marshal(linkInfo)
@@ -90,6 +94,10 @@ func AddLinkInfo(nodeIndex int, linkInfo *model.LinkBase) error {
 }
 
 func UpdateLinkInfo(nodeIndex int, linkID string, update func(*model.LinkBase) error) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	linkInfoKeyBase := fmt.Sprintf(key.NodeLinkListKeyTemplate, nodeIndex)
 	linkInfoKey := fmt.Sprintf("%s/%s", linkInfoKeyBase, linkID)
 	_, err := concurrency.NewSTM(utils.EtcdClient, func(s concurrency.STM) error {
@@ -111,6 +119,10 @@ func UpdateLinkInfo(nodeIndex int, linkID string, update func(*model.LinkBase) e
 }
 
 func UpdateLinkInfoIfExist(nodeIndex int, linkID string, update func(*model.LinkBase) error) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	linkInfoKeyBase := fmt.Sprintf(key.NodeLinkListKeyTemplate, nodeIndex)
 	linkInfoKey := fmt.Sprintf("%s/%s", linkInfoKeyBase, linkID)
 	_, err := concurrency.NewSTM(utils.EtcdClient, func(s concurrency.STM) error {
@@ -136,6 +148,10 @@ func UpdateLinkInfoIfExist(nodeIndex int, linkID string, update func(*model.Link
 }
 
 func RemoveLink(nodeIndex int, linkID string) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	linkInfoKeyBase := fmt.Sprintf(key.NodeLinkListKeyTemplate, nodeIndex)
 	linkInfoKey := fmt.Sprintf("%s/%s", linkInfoKeyBase, linkID)
 	_, err := utils.EtcdClient.Delete(context.Background(), linkInfoKey)
@@ -198,6 +214,10 @@ func GetLinkParameter(nodeIndex int, linkID string) (map[string]int64, error) {
 }
 
 func UpdateLinkParameter(nodeIndex int, linkID string, parameter map[string]int64) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	linkParameterKeyBase := fmt.Sprintf(key.NodeLinkParameterKeyTemplate, nodeIndex)
 	linkParameterKey := fmt.Sprintf("%s/%s", linkParameterKeyBase, linkID)
 	parameterSeq, err := json.Marshal(parameter)

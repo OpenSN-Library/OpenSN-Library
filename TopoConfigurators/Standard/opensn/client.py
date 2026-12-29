@@ -22,12 +22,13 @@ from .write import WriteBatch
 class _Context:
     """各集合共享的连接、镜像与配置。"""
 
-    def __init__(self, transport: EtcdTransport, store: Store, chunk_ops: int, cas_retries: int):
+    def __init__(self, transport: EtcdTransport, store: Store, chunk_ops: int, cas_retries: int, kv_prefixes=None, extra_prefixes=None):
         self.transport = transport
         self.store = store
         self.chunk_ops = chunk_ops
         self.cas_retries = cas_retries
         self.delay_quantum_s = None
+        self.kv_prefixes = tuple(kv_prefixes or ()) or tuple(extra_prefixes or ()) or ("/my_state",)
         self.nodes = None
         self.instances = None
         self.links = None
@@ -62,11 +63,12 @@ class OpenSN:
         cas_retries: int = 3,
         timeout: float = 10.0,
         extra_prefixes=None,
+        kv_prefixes=None,
     ):
         transport = EtcdTransport(endpoints=endpoints, client=client, timeout=timeout)
         store = Store(transport, watch=watch, poll_interval=poll_interval, extra_prefixes=extra_prefixes)
         store.snapshot()
-        self._ctx = _Context(transport, store, chunk_ops=chunk_ops, cas_retries=cas_retries)
+        self._ctx = _Context(transport, store, chunk_ops=chunk_ops, cas_retries=cas_retries, kv_prefixes=kv_prefixes, extra_prefixes=extra_prefixes)
         ctx = self._ctx
         ctx.nodes = Nodes(ctx)
         ctx.instances = Instances(ctx)

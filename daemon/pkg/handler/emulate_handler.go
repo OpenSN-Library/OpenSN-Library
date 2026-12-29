@@ -2,6 +2,8 @@ package handler
 
 import (
 	"NodeDaemon/model"
+	"NodeDaemon/pkg/control"
+	"errors"
 	"NodeDaemon/model/ginmodel"
 	"NodeDaemon/pkg/arranger"
 	"NodeDaemon/pkg/link"
@@ -93,205 +95,114 @@ func ConfigEmulationHandler(ctx *gin.Context) {
 
 }
 
+func respondEmulationErr(ctx *gin.Context, status int, msg string, err error) {
+	if errors.Is(err, control.ErrLocked) {
+		status = http.StatusLocked
+	}
+	logrus.Error(msg)
+	ctx.JSON(status, ginmodel.JsonResp{Code: -1, Message: msg})
+}
+
 func StartEmulationHandler(ctx *gin.Context) {
 	nodeList, err := synchronizer.GetNodeList()
 	if err != nil {
-		errMsg := fmt.Sprintf("Start Emulation Error: get node list error: %s", err.Error())
-		logrus.Error(errMsg)
-		resp := ginmodel.JsonResp{
-			Code:    -1,
-			Message: errMsg,
-		}
-		ctx.JSON(http.StatusInternalServerError, resp)
+		respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Start Emulation Error: get node list error: %s", err.Error()), err)
 		return
+	}
+	// 同步执行实例启动 -> 链路启用 -> 全局 running，避免返回到期后的异步写入绕过控制面。
+	for _, nodeInfo := range nodeList {
+		instanceList, err := synchronizer.GetInstanceList(nodeInfo.NodeIndex)
+		if err != nil {
+			respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Start Emulation Error: get instance list of %d error: %s", nodeInfo.NodeIndex, err.Error()), err)
+			return
+		}
+		for _, instanceInfo := range instanceList {
+			err := synchronizer.UpdateInstanceInfo(nodeInfo.NodeIndex, instanceInfo.InstanceID, func(i *model.Instance) error {
+				i.Start = true
+				return nil
+			})
+			if err != nil {
+				respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Start Emulation Error: update instance %s state error: %s", instanceInfo.InstanceID, err.Error()), err)
+				return
+			}
+		}
 	}
 	for _, nodeInfo := range nodeList {
-		go func(nodeInfo *model.Node) {
-			instanceList, err := synchronizer.GetInstanceList(nodeInfo.NodeIndex)
-
+		linkList, err := synchronizer.GetLinkList(nodeInfo.NodeIndex)
+		if err != nil {
+			respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Start Emulation Error: get link list of %d error: %s", nodeInfo.NodeIndex, err.Error()), err)
+			return
+		}
+		for _, linkInfo := range linkList {
+			err := synchronizer.UpdateLinkInfo(nodeInfo.NodeIndex, linkInfo.GetLinkID(), func(i *model.LinkBase) error {
+				i.Enable = true
+				return nil
+			})
 			if err != nil {
-				errMsg := fmt.Sprintf("Start Emulation Error: get instance list of %d error: %s", nodeInfo.NodeIndex, err.Error())
-				logrus.Error(errMsg)
-				// resp := ginmodel.JsonResp{
-				// 	Code:    -1,
-				// 	Message: errMsg,
-				// }
-				// ctx.JSON(http.StatusInternalServerError, resp)
-				// return
+				respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Start Emulation Error: update link %s state error: %s", linkInfo.GetLinkID(), err.Error()), err)
+				return
 			}
-			for _, instanceInfo := range instanceList {
-				err := synchronizer.UpdateInstanceInfo(
-					nodeInfo.NodeIndex,
-					instanceInfo.InstanceID,
-					func(i *model.Instance) error {
-						i.Start = true
-						return nil
-					},
-				)
-				if err != nil {
-					errMsg := fmt.Sprintf("Start Emulation Error: update instance %s state error: %s", instanceInfo.InstanceID, err.Error())
-					logrus.Error(errMsg)
-					// resp := ginmodel.JsonResp{
-					// 	Code:    -1,
-					// 	Message: errMsg,
-					// }
-					// ctx.JSON(http.StatusInternalServerError, resp)
-					// return
-				}
-			}
-		}(nodeInfo)
-		go func(nodeInfo *model.Node) {
-			linkList, err := synchronizer.GetLinkList(nodeInfo.NodeIndex)
-
-			if err != nil {
-				errMsg := fmt.Sprintf("Start Emulation Error: get link list of %d error: %s", nodeInfo.NodeIndex, err.Error())
-				logrus.Error(errMsg)
-				// resp := ginmodel.JsonResp{
-				// 	Code:    -1,
-				// 	Message: errMsg,
-				// }
-				// ctx.JSON(http.StatusInternalServerError, resp)
-				// return
-			}
-			for _, linkInfo := range linkList {
-				err := synchronizer.UpdateLinkInfo(
-					nodeInfo.NodeIndex,
-					linkInfo.GetLinkID(),
-					func(i *model.LinkBase) error {
-						i.Enable = true
-						return nil
-					},
-				)
-				if err != nil {
-					errMsg := fmt.Sprintf("Start Emulation Error: update link %s state error: %s", linkInfo.GetLinkID(), err.Error())
-					logrus.Error(errMsg)
-					// resp := ginmodel.JsonResp{
-					// 	Code:    -1,
-					// 	Message: errMsg,
-					// }
-					// ctx.JSON(http.StatusInternalServerError, resp)
-					// return
-				}
-			}
-		}(nodeInfo)
+		}
 	}
-
-	err = synchronizer.UpdateEmulationInfo(func(ei *model.EmulationInfo) error {
+	if err := synchronizer.UpdateEmulationInfo(func(ei *model.EmulationInfo) error {
 		ei.Running = true
 		return nil
-	})
-
-	if err != nil {
-		errMsg := fmt.Sprintf("Start Emulation Error: update emulation info error: %s", err.Error())
-		logrus.Error(errMsg)
-		resp := ginmodel.JsonResp{
-			Code:    -1,
-			Message: errMsg,
-		}
-		ctx.JSON(http.StatusInternalServerError, resp)
+	}); err != nil {
+		respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Start Emulation Error: update emulation info error: %s", err.Error()), err)
 		return
 	}
-	resp := ginmodel.JsonResp{
-		Code:    0,
-		Message: "Success",
-	}
-	ctx.JSON(http.StatusOK, resp)
+	ctx.JSON(http.StatusOK, ginmodel.JsonResp{Code: 0, Message: "Success"})
 }
 
 func StopEmulationHandler(ctx *gin.Context) {
 	nodeList, err := synchronizer.GetNodeList()
 	if err != nil {
-		errMsg := fmt.Sprintf("Stop Emulation Error: get node list error: %s", err.Error())
-		logrus.Error(errMsg)
-		resp := ginmodel.JsonResp{
-			Code:    -1,
-			Message: errMsg,
-		}
-		ctx.JSON(http.StatusInternalServerError, resp)
+		respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Stop Emulation Error: get node list error: %s", err.Error()), err)
 		return
+	}
+	// 停止按依赖逆序：链路 disable -> 实例 stop -> 全局 running=false。
+	for _, nodeInfo := range nodeList {
+		linkList, err := synchronizer.GetLinkList(nodeInfo.NodeIndex)
+		if err != nil {
+			respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Stop Emulation Error: get link list of %d error: %s", nodeInfo.NodeIndex, err.Error()), err)
+			return
+		}
+		for _, linkInfo := range linkList {
+			err := synchronizer.UpdateLinkInfo(nodeInfo.NodeIndex, linkInfo.GetLinkID(), func(i *model.LinkBase) error {
+				i.Enable = false
+				return nil
+			})
+			if err != nil {
+				respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Stop Emulation Error: update link %s state error: %s", linkInfo.GetLinkID(), err.Error()), err)
+				return
+			}
+		}
 	}
 	for _, nodeInfo := range nodeList {
-		go func(nodeInfo *model.Node) {
-			instanceList, err := synchronizer.GetInstanceList(nodeInfo.NodeIndex)
+		instanceList, err := synchronizer.GetInstanceList(nodeInfo.NodeIndex)
+		if err != nil {
+			respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Stop Emulation Error: get instance list of %d error: %s", nodeInfo.NodeIndex, err.Error()), err)
+			return
+		}
+		for _, instanceInfo := range instanceList {
+			err := synchronizer.UpdateInstanceInfo(nodeInfo.NodeIndex, instanceInfo.InstanceID, func(i *model.Instance) error {
+				i.Start = false
+				return nil
+			})
 			if err != nil {
-				errMsg := fmt.Sprintf("Stop Emulation Error: get instance list of %d error: %s", nodeInfo.NodeIndex, err.Error())
-				logrus.Error(errMsg)
-				// resp := ginmodel.JsonResp{
-				// 	Code:    -1,
-				// 	Message: errMsg,
-				// }
-				// ctx.JSON(http.StatusInternalServerError, resp)
-				// return
+				respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Stop Emulation Error: update instance %s state error: %s", instanceInfo.InstanceID, err.Error()), err)
+				return
 			}
-			for _, instanceInfo := range instanceList {
-				synchronizer.UpdateInstanceInfo(
-					nodeInfo.NodeIndex,
-					instanceInfo.InstanceID,
-					func(i *model.Instance) error {
-						i.Start = false
-						return nil
-					},
-				)
-			}
-		}(nodeInfo)
-
-		go func(nodeInfo *model.Node) {
-			linkList, err := synchronizer.GetLinkList(nodeInfo.NodeIndex)
-
-			if err != nil {
-				errMsg := fmt.Sprintf("Stop Emulation Error: get link list of %d error: %s", nodeInfo.NodeIndex, err.Error())
-				logrus.Error(errMsg)
-				// resp := ginmodel.JsonResp{
-				// 	Code:    -1,
-				// 	Message: errMsg,
-				// }
-				// ctx.JSON(http.StatusInternalServerError, resp)
-				// return
-			}
-			for _, linkInfo := range linkList {
-				err := synchronizer.UpdateLinkInfo(
-					nodeInfo.NodeIndex,
-					linkInfo.GetLinkID(),
-					func(i *model.LinkBase) error {
-						i.Enable = false
-						return nil
-					},
-				)
-				if err != nil {
-					errMsg := fmt.Sprintf("Stop Emulation Error: update link %s state error: %s", linkInfo.GetLinkID(), err.Error())
-					logrus.Error(errMsg)
-					// resp := ginmodel.JsonResp{
-					// 	Code:    -1,
-					// 	Message: errMsg,
-					// }
-					// ctx.JSON(http.StatusInternalServerError, resp)
-					// return
-				}
-			}
-		}(nodeInfo)
+		}
 	}
-
-	err = synchronizer.UpdateEmulationInfo(func(ei *model.EmulationInfo) error {
+	if err := synchronizer.UpdateEmulationInfo(func(ei *model.EmulationInfo) error {
 		ei.Running = false
 		return nil
-	})
-
-	if err != nil {
-		errMsg := fmt.Sprintf("Stop Emulation Error: update emulation info error: %s", err.Error())
-		logrus.Error(errMsg)
-		resp := ginmodel.JsonResp{
-			Code:    -1,
-			Message: errMsg,
-		}
-		ctx.JSON(http.StatusInternalServerError, resp)
+	}); err != nil {
+		respondEmulationErr(ctx, http.StatusInternalServerError, fmt.Sprintf("Stop Emulation Error: update emulation info error: %s", err.Error()), err)
 		return
 	}
-
-	resp := ginmodel.JsonResp{
-		Code:    0,
-		Message: "Success",
-	}
-	ctx.JSON(http.StatusOK, resp)
+	ctx.JSON(http.StatusOK, ginmodel.JsonResp{Code: 0, Message: "Success"})
 }
 
 func AddTopologyHandler(ctx *gin.Context) {

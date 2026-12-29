@@ -69,6 +69,10 @@ func GetInstanceList(nodeIndex int) ([]*model.Instance, error) {
 }
 
 func AddInstanceInfo(nodeIndex int, instanceInfo *model.Instance) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	instanceInfoKeyBase := fmt.Sprintf(key.NodeInstanceListKeyTemplate, nodeIndex)
 	instanceInfoKey := fmt.Sprintf("%s/%s", instanceInfoKeyBase, instanceInfo.InstanceID)
 	instanceSeq, err := json.Marshal(instanceInfo)
@@ -90,6 +94,10 @@ func AddInstanceInfo(nodeIndex int, instanceInfo *model.Instance) error {
 }
 
 func UpdateInstanceInfo(nodeIndex int, instanceID string, update func(*model.Instance) error) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	instanceInfoKeyBase := fmt.Sprintf(key.NodeInstanceListKeyTemplate, nodeIndex)
 	instanceInfoKey := fmt.Sprintf("%s/%s", instanceInfoKeyBase, instanceID)
 	_, err := concurrency.NewSTM(utils.EtcdClient, func(s concurrency.STM) error {
@@ -111,6 +119,10 @@ func UpdateInstanceInfo(nodeIndex int, instanceID string, update func(*model.Ins
 }
 
 func RemoveInstance(nodeIndex int, instanceID string) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	instanceInfoKeyBase := fmt.Sprintf(key.NodeInstanceListKeyTemplate, nodeIndex)
 	instanceInfoKey := fmt.Sprintf("%s/%s", instanceInfoKeyBase, instanceID)
 	_, err := utils.EtcdClient.Delete(context.Background(), instanceInfoKey)

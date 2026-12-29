@@ -245,6 +245,7 @@ class WorkspaceTests(unittest.TestCase):
         ws.declare_delete("/absent")
         plan = ws.plan()
         self.assertEqual({w.key for w in plan.writes}, {"/config", "/config2"})
+        store.seed(MODE_KEY, b"manual")
         res = ws.commit(plan)
         self.assertEqual(res.status, "complete")
         self.assertEqual(ws.view.obj("/config"), {"a": 5, "b": 2, "c": 3})
@@ -805,6 +806,9 @@ class ReplayTests(unittest.TestCase):
         c2.workspace.session_id = c1.workspace.session_id
         c2.workspace.base = copy.deepcopy(c1.workspace.base)
         c2.workspace.draft = copy.deepcopy(c1.workspace.draft)
+        c2.workspace.progress_token = c1.workspace.progress_token
+        c2._head_mod = c1._head_mod
+        c2._head_value = copy.deepcopy(c1._head_value)
         p2 = c2.plan()
         self.assertEqual(p1.id, p2.id)
         self.assertEqual(p1.intent, p2.intent)
@@ -926,7 +930,7 @@ class AdapterTests(unittest.TestCase):
                 self.metadata = None
                 self.closed = False
 
-            def _build_get_range_request(self, key, range_end=None):
+            def _build_get_range_request(self, key, range_end=None, **kwargs):
                 class Req:
                     pass
 
@@ -934,6 +938,8 @@ class AdapterTests(unittest.TestCase):
                 req.key = key if isinstance(key, bytes) else key.encode()
                 req.range_end = range_end if range_end is None or isinstance(range_end, bytes) else range_end.encode()
                 req.revision = 0
+                req.keys_only = bool(kwargs.get("keys_only", False))
+                req.limit = int(kwargs.get("limit") or 0)
                 return req
 
             def transaction(self, compare, success=None, failure=None):

@@ -9,11 +9,16 @@
 
 详见 [声明式 SDK 实现说明](../../docs/sdk-doc/Declarative-SDK-zh.md)。
 
+兼容接口说明：旧 `OpenSN` 在控制面存在且处于 `managed:*`、owner 存在或版本过期时拒绝写入；
+`Workspace.commit()` 同样要求 `mode=manual` 且按模式版本/owner 守卫；通用 `kv` 写入仅允许应用前缀
+（默认 `/my_state`，可通过 `kv_prefixes`/`extra_prefixes` 配置），保留平台/控制键禁止原始写删除。
+
 ```python
 from opensn import Controller, OfflineArtifact, ReplayRunner
 
 artifact = OfflineArtifact.from_case_dir("cases")
 ctl = Controller.connect_etcd(["127.0.0.1:2379"])
+ctl.initialize_manual()   # 隔离环境首次：显式持久初始化 manual 模式
 ctl.acquire("run-1")
 ctl.sync()
 ReplayRunner(ctl, artifact).run(checkpoint=True, handoff=True)

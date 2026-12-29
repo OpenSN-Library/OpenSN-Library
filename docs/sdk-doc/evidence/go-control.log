@@ -1,0 +1,24 @@
+$ go test -count=1 ./pkg/control -v
+=== RUN   TestCrossLanguageEdgeVectorsAndPreviewRollback
+--- PASS: TestCrossLanguageEdgeVectorsAndPreviewRollback (0.00s)
+=== RUN   TestKeys
+--- PASS: TestKeys (0.00s)
+=== RUN   TestGuardComparesAndCommit
+--- PASS: TestGuardComparesAndCommit (0.00s)
+=== RUN   TestPlanTraceFixtureAndInvalidCases
+--- PASS: TestPlanTraceFixtureAndInvalidCases (0.00s)
+=== RUN   TestGoControllerAcquireLeaseAndHandoff
+--- PASS: TestGoControllerAcquireLeaseAndHandoff (0.00s)
+=== RUN   TestGoControllerLeaseExpiryAndTakeover
+--- PASS: TestGoControllerLeaseExpiryAndTakeover (0.00s)
+=== RUN   TestGoControllerLostResponseAndIdReuse
+--- PASS: TestGoControllerLostResponseAndIdReuse (0.00s)
+=== RUN   TestGoControllerManualWriteWhileManagedRejected
+--- PASS: TestGoControllerManualWriteWhileManagedRejected (0.00s)
+=== RUN   TestEtcdStoreControllerIntegration
+    etcdstore_test.go:18: set OPENSN_ETCD_TEST_ENDPOINT to run real etcd integration
+--- SKIP: TestEtcdStoreControllerIntegration (0.00s)
+PASS
+ok  	NodeDaemon/pkg/control	0.008s
+$ go vet ./pkg/control
+VET_OK

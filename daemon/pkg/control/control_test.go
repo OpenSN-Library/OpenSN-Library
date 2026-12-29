@@ -79,6 +79,72 @@ func cloneJSON(t *testing.T, v any) any {
 	return normalizeJSON(t, v)
 }
 
+func TestCrossLanguageEdgeVectorsAndPreviewRollback(t *testing.T) {
+	scenario := readJSON(t, "scenario.json")
+	binding := readJSON(t, "binding.json")
+	traceData, err := os.ReadFile(filepath.Join(fixtureDir, "trace.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeFrames := func() []any {
+		frames, err := LoadTraceJSONL(traceData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frames
+	}
+	// offset_ns = 2^63 超出 int64 -> TimeOrder
+	frames := makeFrames()
+	f0 := frames[0].(map[string]any)
+	f0["offset_ns"] = json.Number("9223372036854775808")
+	if _, err := PlanTrace(scenario, binding, frames); err == nil || err.Error() != "TimeOrder" {
+		t.Fatalf("offset 2^63 should be TimeOrder, got %v", err)
+	}
+	// event=false 非对象 -> InvalidField
+	frames = makeFrames()
+	frames[0].(map[string]any)["event"] = false
+	if _, err := PlanTrace(scenario, binding, frames); err == nil || err.Error() != "InvalidField" {
+		t.Fatalf("event=false should be InvalidField, got %v", err)
+	}
+	// 物理键冲突
+	scenario2 := cloneJSON(t, scenario).(map[string]any)
+	linkObj := scenario2["link"].(map[string]any)
+	link2 := cloneJSON(t, linkObj).(map[string]any)
+	link2["logical_id"] = "isl-A-B2"
+	scenario2["links"] = []any{linkObj, link2}
+	delete(scenario2, "link")
+	binding2 := cloneJSON(t, binding).(map[string]any)
+	binding2["links"].(map[string]any)["isl-A-B2"] = map[string]any{"link_id": "e0000001", "generation": 1}
+	if _, err := PlanTrace(scenario2, binding2, makeFrames()); err == nil || err.Error() != "FieldConflict" {
+		t.Fatalf("physical key collision should be FieldConflict, got %v", err)
+	}
+	// 无效帧不得污染已确认状态；失败后正确帧仍可重放
+	sc, err := parseScenario(scenario)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd, err := parseBinding(binding, sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := newTraceValidator(sc, bd)
+	bad := map[string]any{
+		"seq": 1, "offset_ns": 0,
+		"state": []any{map[string]any{"kind": "link", "id": "isl-A-B", "generation": 1, "side": 2, "set": map[string]any{"delay_us": 1500}}},
+	}
+	if _, err := v.apply(bad); err == nil || err.Error() != "InvalidSide" {
+		t.Fatalf("expected InvalidSide, got %v", err)
+	}
+	good := makeFrames()[0]
+	plan, err := v.apply(good)
+	if err != nil {
+		t.Fatalf("correct frame after invalid preview should apply: %v", err)
+	}
+	if plan.Seq != 1 || len(plan.Puts) != 2 {
+		t.Fatalf("unexpected plan after rollback: %+v", plan)
+	}
+}
+
 func TestKeys(t *testing.T) {
 	if HeadKey("r1") != "/opensn/control/v1/runs/r1/head" {
 		t.Fatalf("head key: %s", HeadKey("r1"))
@@ -131,6 +197,19 @@ func TestGuardComparesAndCommit(t *testing.T) {
 	manual := BuildManualWrite(9, []Compare{ModCompare("/data", 3)}, []Op{PutStringOp("/data", "x")})
 	if len(manual.Compares) != 4 || manual.Compares[0].TargetText != "manual" {
 		t.Fatalf("manual guard: %+v", manual.Compares)
+	}
+	if _, err := BuildAcquire("r1", "sess", 9, 0, []byte("{}")); err == nil {
+		t.Fatalf("acquire must reject zero lease")
+	}
+	acq, err := BuildAcquire("r1", "sess", 9, 1234, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acq.Success[1].LeaseID != 1234 || acq.Success[1].Key != OwnerKey {
+		t.Fatalf("owner must carry lease id: %+v", acq.Success)
+	}
+	if _, err := BuildTakeover("r1", "sess", 9, 42, 0); err == nil {
+		t.Fatalf("takeover must reject zero lease")
 	}
 	handoff := BuildHandoff(s, 42)
 	if len(handoff.Success) != 2 || string(handoff.Success[0].Value) != "manual" {

@@ -269,6 +269,26 @@ def run_tests(endpoint):
             "stale mode revision cannot write after TTL expiry")
     require(inner.get("/ttl_probe")[0] is None, "expired writer did not leave data")
 
+    # 大值分页快照：同一配置前缀 5 个 1 MiB 值（单次 Range 响应曾超过 4 MiB 限制）
+    from opensn import Workspace
+
+    blob = "x" * (1024 * 1024)
+    pagination_payloads = {}
+    for i in range(5):
+        key = f"/opensn_pagination/blob_{i}"
+        value = json.dumps({"index": i, "blob": blob}).encode("utf-8")
+        pagination_payloads[key] = value
+        res = inner.txn([], [Put(key, value)])
+        if not res.succeeded:
+            raise AssertionError("failed to seed pagination blob")
+    ws = Workspace(store=inner, prefixes=["/opensn_pagination/"])
+    ws.sync()
+    require(
+        len(ws.base.entries) == 5
+        and all(ws.base.raw(k) == v for k, v in pagination_payloads.items()),
+        "paginated snapshot reads 5x1MiB values under 4MiB response limit",
+    )
+
     inner.close()
 
 

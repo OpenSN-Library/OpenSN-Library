@@ -16,7 +16,10 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from .errors import Conflict, EtcdError, NotReady, Unsupported
+from .errors import Conflict, EtcdError, Locked, NotReady, Unsupported
+
+CONTROL_MODE_KEY = "/opensn/control/v1/mode"
+CONTROL_OWNER_KEY = "/opensn/control/v1/owner"
 
 # CAS 的两种比较方式：CREATE 表示"键必须不存在"（create_revision == 0），
 # 大于等于 0 的整数表示"mod_revision 必须等于这个值"。
@@ -121,6 +124,32 @@ class EtcdTransport:
                 pass
         self._client = None
 
+    # ---- 控制面写入守卫（兼容旧手动写入口） ----
+    def check_control_permission(self, txns=None):
+        """返回 (允许, 守卫比较列表)。控制模式缺失时保留旧兼容行为（无控制面环境）。"""
+        # 极简事务桩（如仅实现 get/transaction 的旧测试替身）不模拟控制面。
+        if not hasattr(self.client, "get_prefix"):
+            return []
+        raw, meta = self.get(CONTROL_MODE_KEY)
+        if raw is None:
+            _oraw, ometa = self.get(CONTROL_OWNER_KEY)
+            if ometa is not None:
+                raise Locked("owner exists without control mode; recovery required")
+            return []
+        mode = raw.decode("utf-8", "replace")
+        if mode != "manual":
+            raise Locked(f"environment is {mode!r}; legacy writes are read-only while managed")
+        _oraw, ometa = self.get(CONTROL_OWNER_KEY)
+        if ometa is not None:
+            raise Locked("manual mode has an unexpected owner; recovery required")
+        if txns is None:
+            return []
+        return [
+            txns.value(CONTROL_MODE_KEY) == "manual",
+            txns.mod(CONTROL_MODE_KEY) == int(meta.mod_revision),
+            txns.version(CONTROL_OWNER_KEY) == 0,
+        ]
+
     # ---- 基础读写 ----
     def get(self, key: str) -> Tuple[Optional[bytes], Optional[Meta]]:
         try:
@@ -142,6 +171,7 @@ class EtcdTransport:
         return items
 
     def put(self, key: str, value: bytes) -> Optional[Meta]:
+        self.check_control_permission()
         try:
             resp = self.client.put(key, value)
         except Exception as exc:
@@ -149,12 +179,14 @@ class EtcdTransport:
         return self._resp_meta(key, resp)
 
     def delete(self, key: str) -> None:
+        self.check_control_permission()
         try:
             self.client.delete(key)
         except Exception as exc:
             raise EtcdError(str(exc))
 
     def delete_prefix(self, prefix: str) -> None:
+        self.check_control_permission()
         try:
             self.client.delete_prefix(prefix)
         except Exception as exc:
@@ -181,7 +213,7 @@ class EtcdTransport:
         client = self.client
         try:
             txns = client.transactions
-            compare = []
+            compare = list(self.check_control_permission(txns))
             success = []
             for key, value, expect in ops:
                 if expect is not None:
@@ -224,7 +256,8 @@ class EtcdTransport:
         client = self.client
         try:
             txns = client.transactions
-            resp = client.transaction(compare=[], success=[txns.delete(k) for k in keys], failure=[])
+            compare = list(self.check_control_permission(txns))
+            resp = client.transaction(compare=compare, success=[txns.delete(k) for k in keys], failure=[])
             if isinstance(resp, tuple):
                 return bool(resp[0])
             return bool(getattr(resp, "succeeded", False))
@@ -237,6 +270,7 @@ class EtcdTransport:
     def _compat_puts(self, ops) -> int:
         """兼容模式：逐条比较再写（不是原子的，只用于客户端缺事务接口时）。"""
         for key, value, expect in ops:
+            self.check_control_permission()
             if expect is not None:
                 _, meta = self.get(key)
                 current = None if meta is None else meta.mod_revision

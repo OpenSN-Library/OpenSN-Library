@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"NodeDaemon/pkg/control"
+
 	"github.com/sirupsen/logrus"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -36,4 +38,30 @@ func CheckEtcdServe() bool {
 	defer cancel()
 	_, err := EtcdClient.Status(timeoutCtx, EtcdClient.Endpoints()[0])
 	return err == nil
+}
+// CheckManualWriteAllowed verifies the durable control state allows manual
+// writes and returns the observed mode revision for guarded transactions.
+func CheckManualWriteAllowed(ctx context.Context) (int64, error) {
+	if EtcdClient == nil {
+		return 0, fmt.Errorf("etcd client is not initialized")
+	}
+	store := control.NewEtcdStore(EtcdClient)
+	modeKV, ok, err := store.Get(ctx, control.ModeKey, 0)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("control mode is not initialized")
+	}
+	if string(modeKV.Value) != "manual" {
+		return 0, fmt.Errorf("%w: environment is %s", control.ErrLocked, string(modeKV.Value))
+	}
+	ownerKV, ownerExists, err := store.Get(ctx, control.OwnerKey, 0)
+	if err != nil {
+		return 0, err
+	}
+	if ownerExists && string(ownerKV.Value) != "" {
+		return 0, fmt.Errorf("%w: manual mode has an unexpected owner", control.ErrLocked)
+	}
+	return modeKV.ModRevision, nil
 }

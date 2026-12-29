@@ -11,25 +11,28 @@ import copy
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ..errors import (
+    CommitFailed,
     Conflict,
     DirtyWorkspace,
     EtcdError,
     FieldConflict,
+    Locked,
     NotSynced,
     OpenSNError,
     RebaseConflict,
     TooLarge,
     UnknownResult,
-    CommitFailed,
     ValidationError,
 )
 from .etcdstore import Compare, Delete, Put, TxnResult, create, mod, to_bytes, version
 
 
 MISSING = object()
+INT64_MAX = 2 ** 63 - 1
 
 
 def encode_value(value: Any) -> bytes:
@@ -51,6 +54,30 @@ def decode_value(raw: Optional[bytes], default: Any = None) -> Any:
         return json.loads(raw.decode("utf-8"))
     except Exception:
         return raw
+
+
+def freeze_meta(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({str(k): freeze_meta(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(freeze_meta(v) for v in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(freeze_meta(v) for v in value)
+    return copy.deepcopy(value)
+
+
+def thaw_meta(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {k: thaw_meta(v) for k, v in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [thaw_meta(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(thaw_meta(v) for v in value)
+    return value
+
+
+def _canonical_json(obj: Any) -> bytes:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 @dataclass
@@ -96,28 +123,43 @@ class BaseState:
             last_write_revision=self.last_write_revision,
         )
 
-    def apply_plan(self, plan: "Plan", tx_revision: int) -> None:
-        for write in plan.writes:
+    def apply_writes(self, writes, tx_revision: int, skip_keys: Optional[Set[str]] = None) -> None:
+        skip_keys = skip_keys or set()
+        touched = False
+        for write in writes:
+            if write.key in skip_keys:
+                continue
             old = self.entries.get(write.key)
             if write.delete:
-                self.entries.pop(write.key, None)
+                if old is not None:
+                    self.entries.pop(write.key, None)
+                    touched = True
+                continue
+            target = write.value or b""
+            if old is not None and old.mod_revision == int(tx_revision or 0) and old.value == target:
                 continue
             if old is None:
                 self.entries[write.key] = BaseEntry(
-                    value=write.value or b"",
-                    mod_revision=tx_revision,
-                    create_revision=tx_revision,
+                    value=target,
+                    mod_revision=int(tx_revision or 0),
+                    create_revision=int(tx_revision or 0),
                     version=1,
                 )
             else:
+                if old.value == target and old.mod_revision >= int(tx_revision or 0):
+                    continue
                 self.entries[write.key] = BaseEntry(
-                    value=write.value or b"",
-                    mod_revision=tx_revision,
+                    value=target,
+                    mod_revision=int(tx_revision or 0),
                     create_revision=old.create_revision or old.mod_revision,
                     version=old.version + 1,
                 )
-        if plan.writes:
+            touched = True
+        if (writes and (touched or skip_keys)) and tx_revision:
             self.last_write_revision = max(self.last_write_revision, int(tx_revision or 0))
+
+    def apply_plan(self, plan: "Plan", tx_revision: int, skip_keys: Optional[Set[str]] = None) -> None:
+        self.apply_writes(plan.writes, tx_revision, skip_keys=skip_keys)
 
 
 @dataclass
@@ -162,7 +204,6 @@ class View:
             return True, None
         if entry.kind == "replace":
             return True, encode_value(entry.value)
-        # patch
         base_entry = None if self._base is None else self._base.entries.get(key)
         if base_entry is None:
             obj = {}
@@ -203,10 +244,7 @@ class View:
         return sorted(keys, key=lambda k: k.encode("utf-8"))
 
     def items(self, prefix: str = "") -> List[Tuple[str, Any]]:
-        out = []
-        for key in self.keys(prefix):
-            out.append((key, self.obj(key)))
-        return out
+        return [(key, self.obj(key)) for key in self.keys(prefix)]
 
 
 @dataclass(frozen=True)
@@ -218,22 +256,155 @@ class PlanWrite:
     expected_revision: int
 
 
-@dataclass
+def _meta_semantic(meta: Mapping[str, Any]) -> Dict[str, Any]:
+    keys = (
+        "seq",
+        "offset_ns",
+        "event_id",
+        "kind",
+        "checkpoint",
+        "checkpoint_index",
+        "input_version",
+        "binding_version",
+        "requires_ack",
+        "generation",
+    )
+    return {k: meta.get(k) for k in keys if meta.get(k) is not None}
+
+
+def _semantic_payload(
+    run_id: str,
+    writes: Sequence[PlanWrite],
+    meta: Mapping[str, Any],
+    input_version: Any = None,
+    binding_version: Any = None,
+) -> Dict[str, Any]:
+    items = [
+        {
+            "key": write.key,
+            "delete": bool(write.delete),
+            "value": None if write.value is None else write.value.hex(),
+        }
+        for write in writes
+    ]
+    return {
+        "run": run_id,
+        "writes": items,
+        "meta": _meta_semantic(meta),
+        "input_version": input_version,
+        "binding_version": binding_version,
+    }
+
+
+def _operation_identity(
+    run_id: str,
+    meta: Mapping[str, Any],
+    progress_token: int,
+    draft_generation: int,
+    input_version: Any,
+    binding_version: Any,
+) -> Dict[str, Any]:
+    if meta.get("checkpoint"):
+        return {
+            "v": 3,
+            "kind": "checkpoint",
+            "run": run_id,
+            "input_version": input_version,
+            "binding_version": binding_version,
+            "checkpoint_index": meta.get("checkpoint_index"),
+            "seq": meta.get("seq"),
+        }
+    if meta.get("seq") is not None:
+        return {
+            "v": 3,
+            "kind": "trace",
+            "run": run_id,
+            "input_version": input_version,
+            "binding_version": binding_version,
+            "seq": meta.get("seq"),
+            "event_id": meta.get("event_id"),
+        }
+    return {
+        "v": 3,
+        "kind": "operation",
+        "run": run_id,
+        "progress_token": int(progress_token),
+        "draft_generation": int(draft_generation),
+        "input_version": input_version,
+        "binding_version": binding_version,
+    }
+
+
+def _plan_integrity(
+    writes: Sequence[PlanWrite],
+    compares: Sequence[Compare],
+    dependencies: Sequence[str],
+    base_revision: int,
+    draft_generation: int,
+    progress_token: int,
+    run_id: str,
+    client_id: str,
+    epoch: int,
+    session_id: str,
+    meta: Mapping[str, Any],
+    plan_id: str,
+    intent: str,
+) -> str:
+    payload = {
+        "writes": [
+            {
+                "key": w.key,
+                "value": None if w.value is None else w.value.hex(),
+                "delete": bool(w.delete),
+                "kind": w.expected_kind,
+                "rev": int(w.expected_revision),
+            }
+            for w in writes
+        ],
+        "compares": [
+            {
+                "key": c.key,
+                "field": c.field,
+                "op": c.op,
+                "target": c.target.hex() if isinstance(c.target, bytes) else (
+                    c.target.hex() if isinstance(c.target, bytearray) else c.target
+                ),
+            }
+            for c in compares
+        ],
+        "deps": list(dependencies),
+        "base_rev": int(base_revision),
+        "draft_gen": int(draft_generation),
+        "progress_token": int(progress_token),
+        "run": run_id,
+        "client": client_id,
+        "epoch": int(epoch),
+        "session": session_id,
+        "meta": thaw_meta(meta),
+        "plan_id": plan_id,
+        "intent": intent,
+    }
+    return hashlib.sha256(_canonical_json(payload)).hexdigest()
+
+
+@dataclass(frozen=True)
 class Plan:
     writes: Tuple[PlanWrite, ...]
     compares: Tuple[Compare, ...]
     dependencies: Tuple[str, ...]
     base_revision: int
     draft_generation: int
+    progress_token: int = 0
     run_id: str = ""
     client_id: str = ""
     epoch: int = 0
     session_id: str = ""
-    meta: Dict[str, Any] = field(default_factory=dict)
+    meta: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     plan_id: str = ""
     intent: str = ""
     total_bytes: int = 0
     op_count: int = 0
+    integrity: str = ""
 
     @property
     def id(self) -> str:
@@ -252,6 +423,25 @@ class Plan:
     def has_control_record(self) -> bool:
         return bool(self.meta.get("event_id") or self.meta.get("checkpoint") or self.meta.get("persist_progress"))
 
+    def verify_integrity(self) -> None:
+        expected = _plan_integrity(
+            self.writes,
+            self.compares,
+            self.dependencies,
+            self.base_revision,
+            self.draft_generation,
+            self.progress_token,
+            self.run_id,
+            self.client_id,
+            self.epoch,
+            self.session_id,
+            self.meta,
+            self.plan_id,
+            self.intent,
+        )
+        if expected != self.integrity:
+            raise Conflict("<plan-integrity>", 1)
+
     def summary(self) -> Dict[str, Any]:
         return {
             "id": self.plan_id,
@@ -259,7 +449,7 @@ class Plan:
                 {"key": w.key, "delete": w.delete, "expected": [w.expected_kind, w.expected_revision]}
                 for w in self.writes
             ],
-            "meta": copy.deepcopy(self.meta),
+            "meta": thaw_meta(self.meta),
             "op_count": self.op_count,
         }
 
@@ -271,11 +461,15 @@ class CommitResult:
     revision: int = 0
     intent: str = ""
     idempotent: bool = False
+    superseded: bool = False
     event_id: Optional[str] = None
     writes: int = 0
     reason: str = ""
     frame_seq: Optional[int] = None
     offset_ns: Optional[int] = None
+    confirmed_parts: Tuple[int, ...] = ()
+    unknown_parts: Tuple[int, ...] = ()
+    unsent_parts: Tuple[int, ...] = ()
 
     @property
     def unknown(self) -> bool:
@@ -295,40 +489,6 @@ class CommitResult:
         if self.status == "unknown":
             raise UnknownResult(self.op_id)
         raise CommitFailed(self.reason or self.status, self.op_id)
-
-
-def _canonical_json(obj: Any) -> bytes:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
-def _semantic_payload(
-    run_id: str,
-    writes: Sequence[PlanWrite],
-    meta: Dict[str, Any],
-    input_version: Any = None,
-    binding_version: Any = None,
-) -> Dict[str, Any]:
-    items = []
-    for write in writes:
-        items.append(
-            {
-                "key": write.key,
-                "delete": bool(write.delete),
-                "value": None if write.value is None else write.value.hex(),
-            }
-        )
-    semantic = {
-        "run": run_id,
-        "writes": items,
-        "meta": {
-            k: meta.get(k)
-            for k in ("seq", "offset_ns", "event_id", "kind", "checkpoint", "checkpoint_index", "input_version", "binding_version", "requires_ack")
-            if meta.get(k) is not None
-        },
-        "input_version": input_version,
-        "binding_version": binding_version,
-    }
-    return semantic
 
 
 class Workspace:
@@ -354,6 +514,7 @@ class Workspace:
         self.base: Optional[BaseState] = None
         self.draft = Draft()
         self._generation = 0
+        self.progress_token = 0
 
     # ---- 本地构造/读取 ----
     @property
@@ -419,23 +580,42 @@ class Workspace:
         self.draft.generation = self._generation
 
     # ---- 同步 ----
-    def _fetch_base(self, store, prefixes: Sequence[str], retries: int = 3) -> BaseState:
+    def _fetch_entries_at_revision(self, store, prefixes: Sequence[str], revision: int) -> Dict[str, BaseEntry]:
+        entries: Dict[str, BaseEntry] = {}
+        for prefix in prefixes:
+            if hasattr(store, "iter_prefix_keys"):
+                keys = store.iter_prefix_keys(prefix, revision=revision, page_limit=128)
+                for key in keys:
+                    value, meta = store.get(key, revision=revision)
+                    if meta is None:
+                        continue
+                    if meta.mod_revision > revision:
+                        raise EtcdError("inconsistent revision during snapshot")
+                    entries[key] = BaseEntry(
+                        value=value or b"",
+                        mod_revision=meta.mod_revision,
+                        create_revision=meta.create_revision,
+                        version=meta.version,
+                    )
+            else:
+                items = store.get_prefix(prefix, revision=revision)
+                for key, value, meta in items:
+                    if meta.mod_revision > revision:
+                        raise EtcdError("inconsistent revision during snapshot")
+                    entries[key] = BaseEntry(
+                        value=value,
+                        mod_revision=meta.mod_revision,
+                        create_revision=meta.create_revision,
+                        version=meta.version,
+                    )
+        return entries
+
+    def _fetch_base(self, store, prefixes: Sequence[str], retries: int = 4) -> BaseState:
         last_exc = None
         for _attempt in range(max(1, retries)):
             revision = int(store.current_revision())
             try:
-                entries: Dict[str, BaseEntry] = {}
-                for prefix in prefixes:
-                    items = store.get_prefix(prefix, revision=revision)
-                    for key, value, meta in items:
-                        if meta.mod_revision > revision:
-                            raise EtcdError("inconsistent revision during snapshot")
-                        entries[key] = BaseEntry(
-                            value=value,
-                            mod_revision=meta.mod_revision,
-                            create_revision=meta.create_revision,
-                            version=meta.version,
-                        )
+                entries = self._fetch_entries_at_revision(store, prefixes, revision)
                 return BaseState(revision=revision, entries=entries)
             except EtcdError as exc:
                 last_exc = exc
@@ -458,15 +638,18 @@ class Workspace:
             new_base = self._fetch_base(store, prefixes)
             if self.base is None:
                 self.base = new_base
+                self.progress_token = new_base.revision
                 return self.base
             merged_draft = self._three_way_rebase(self.base, new_base, self.draft)
             self.base = new_base
+            self.progress_token = new_base.revision
             self.draft = merged_draft
             if not self.draft.entries:
                 self._generation += 1
             self.draft.generation = self._generation
             return self.base
         self.base = self._fetch_base(store, prefixes)
+        self.progress_token = self.base.revision
         return self.base
 
     def _three_way_rebase(self, old_base: BaseState, new_base: BaseState, draft: Draft) -> Draft:
@@ -484,7 +667,6 @@ class Workspace:
             if entry.kind == "delete":
                 if new_entry is not None:
                     conflicts.append({"key": key, "field": "", "local": "<delete>", "remote": decode_value(new_raw)})
-                # 远端也已不存在则本地 tombstone 已无作用，丢弃
                 continue
             if entry.kind == "replace":
                 desired = encode_value(entry.value)
@@ -501,7 +683,6 @@ class Workspace:
                     }
                 )
                 continue
-            # patch: 字段级三方合并
             if old_entry is not None and new_entry is None:
                 conflicts.append(
                     {
@@ -525,7 +706,6 @@ class Workspace:
                     if local_val != remote_val:
                         merged_fields[name] = local_val
                 elif local_val == old_val:
-                    # 本地并未改变该字段，采用远端值（无需补丁）
                     continue
                 elif local_val == remote_val:
                     continue
@@ -549,7 +729,7 @@ class Workspace:
         self,
         *,
         dependencies: Sequence[str] = (),
-        meta: Optional[Dict[str, Any]] = None,
+        meta: Optional[Mapping[str, Any]] = None,
         client_id: Optional[str] = None,
         run_id: Optional[str] = None,
         epoch: Optional[int] = None,
@@ -558,10 +738,11 @@ class Workspace:
         max_bytes: Optional[int] = None,
         input_version: Any = None,
         binding_version: Any = None,
+        progress_token: Optional[int] = None,
     ) -> Plan:
         if self.base is None:
             raise NotSynced("workspace is not synced; call sync() first")
-        meta = dict(meta or {})
+        meta_copy = copy.deepcopy(dict(meta or {}))
         writes: List[PlanWrite] = []
         compares: List[Compare] = []
         compared_keys: Set[str] = set()
@@ -584,7 +765,7 @@ class Workspace:
                 else:
                     expected_kind, expected_rev = "mod", base_entry.mod_revision
                 value = target
-            else:  # patch
+            else:
                 base_obj = decode_value(base_entry.value, {}) if base_entry is not None else {}
                 if not isinstance(base_obj, dict):
                     raise FieldConflict(key, "", "cannot patch non-object remote value")
@@ -651,35 +832,69 @@ class Workspace:
         effective_client = self.client_id if client_id is None else client_id
         effective_epoch = self.epoch if epoch is None else epoch
         effective_session = self.session_id if session_id is None else session_id
-        semantic = _semantic_payload(effective_run, writes, meta, input_version, binding_version)
-        intent_payload = {"v": 1, "semantic": semantic}
+        effective_progress = self.progress_token if progress_token is None else int(progress_token)
+        semantic = _semantic_payload(effective_run, writes, meta_copy, input_version, binding_version)
         intent = hashlib.sha256(_canonical_json(semantic)).hexdigest()
-        # plan.id / op_id 只绑定稳定语义（run、目标键值、帧序号、事件与绑定版本），
-        # 不绑定 client/epoch/base draft 代次，从而跨接替重算得到同一 op_id。
-        plan_id = hashlib.sha256(_canonical_json(intent_payload)).hexdigest()[:32]
+        identity = _operation_identity(
+            effective_run,
+            meta_copy,
+            effective_progress,
+            self.draft.generation,
+            input_version,
+            binding_version,
+        )
+        plan_id = hashlib.sha256(_canonical_json(identity)).hexdigest()[:32]
+        meta_frozen = freeze_meta(meta_copy)
+        writes_t = tuple(writes)
+        compares_t = tuple(compares)
+        deps_t = tuple(deps)
+        integrity = _plan_integrity(
+            writes_t,
+            compares_t,
+            deps_t,
+            self.base.revision,
+            self.draft.generation,
+            effective_progress,
+            effective_run,
+            effective_client,
+            effective_epoch,
+            effective_session,
+            meta_frozen,
+            plan_id,
+            intent,
+        )
         return Plan(
-            writes=tuple(writes),
-            compares=tuple(compares),
-            dependencies=tuple(deps),
+            writes=writes_t,
+            compares=compares_t,
+            dependencies=deps_t,
             base_revision=self.base.revision,
             draft_generation=self.draft.generation,
+            progress_token=effective_progress,
             run_id=effective_run,
             client_id=effective_client,
             epoch=effective_epoch,
             session_id=effective_session,
-            meta=meta,
+            meta=meta_frozen,
             plan_id=plan_id,
             intent=intent,
             total_bytes=total_bytes,
             op_count=op_count,
+            integrity=integrity,
         )
 
     # ---- 提交后的本地确认 ----
-    def confirm_plan(self, plan: Plan, tx_revision: int) -> None:
+    def apply_partial_writes(self, writes, tx_revision: int) -> None:
         if self.base is None:
             raise NotSynced("workspace is not synced")
-        self.base.apply_plan(plan, tx_revision)
-        # 只清除本计划的草稿代次；若有后来草稿则保留
+        self.base.apply_writes(writes, tx_revision)
+
+    def confirm_plan(self, plan: Plan, tx_revision: int, skip_keys: Optional[Set[str]] = None) -> None:
+        if self.base is None:
+            raise NotSynced("workspace is not synced")
+        plan.verify_integrity()
+        self.base.apply_plan(plan, tx_revision, skip_keys=skip_keys)
+        if tx_revision:
+            self.progress_token = int(tx_revision)
         if plan.draft_generation == self.draft.generation:
             self.draft = Draft()
             self._generation += 1
@@ -688,10 +903,15 @@ class Workspace:
     def validate_plan_frozen(self, plan: Plan) -> None:
         if self.base is None:
             raise NotSynced("workspace is not synced")
-        if plan.base_revision != self.base.revision or plan.draft_generation != self.draft.generation:
+        plan.verify_integrity()
+        if (
+            plan.base_revision != self.base.revision
+            or plan.draft_generation != self.draft.generation
+            or plan.progress_token != self.progress_token
+        ):
             raise Conflict("workspace", 0)
 
-    # ---- 无控制面的简单事务提交（本地测试/独立工作区） ----
+    # ---- 无控制面的简单事务提交：仍受 manual 模式守卫保护 ----
     def commit(self, plan: Plan, op_id: Optional[str] = None, *, store=None) -> CommitResult:
         store = store or self.store
         if store is None:
@@ -704,15 +924,36 @@ class Workspace:
                 self._generation += 1
                 self.draft.generation = self._generation
             return CommitResult(status="no_changes", op_id=op_id, intent=plan.intent, writes=0)
+        from .control import MODE_KEY, OWNER_KEY, _decode_text
+
+        mode_raw, mode_meta = store.get(MODE_KEY)
+        mode = _decode_text(mode_raw)
+        if mode is None:
+            raise Locked("control mode is not initialized; run initialize_manual first")
+        if mode != "manual":
+            raise Locked(f"environment is {mode!r}; standalone workspace writes are read-only")
+        owner_raw, owner_meta = store.get(OWNER_KEY)
+        if owner_meta is not None:
+            raise Locked("manual mode has an unexpected writer owner; recovery required")
+        guard = [
+            Compare(MODE_KEY, "value", "manual"),
+            mod(MODE_KEY, mode_meta.mod_revision),
+            version(OWNER_KEY, 0),
+        ]
         success = []
         for write in plan.writes:
             if write.delete:
                 success.append(Delete(write.key))
             else:
                 success.append(Put(write.key, write.value or b""))
-        result = store.txn(list(plan.compares), success)
+        result = store.txn(guard + list(plan.compares), success)
         if not result.succeeded:
-            raise Conflict(plan.writes[0].key if plan.writes else "<plan>", 1)
+            mode2, _ = store.get(MODE_KEY)
+            owner2, owner2_meta = store.get(OWNER_KEY)
+            if _decode_text(mode2) != "manual" or owner2_meta is not None:
+                raise Locked("mode/owner changed during commit")
+            changed = next((w.key for w in plan.writes), "<plan>")
+            raise Conflict(changed, 1)
         self.confirm_plan(plan, result.revision)
         return CommitResult(
             status="complete",

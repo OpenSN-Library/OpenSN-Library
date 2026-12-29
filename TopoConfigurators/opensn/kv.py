@@ -10,14 +10,62 @@ SDK 本身只认识平台的实体键；用户如果要在 etcd 里放自己的�
 import json
 from typing import Dict, List
 
-from .errors import Conflict, NotFound
+from .errors import Conflict, Locked, NotFound, ValidationError
 from .transport import CREATE
 from .write import write_delete, write_put_bytes
+
+
+RESERVED_PREFIXES = (
+    "/nodes",
+    "/emulation_config",
+    "/next_link_index",
+    "/position",
+    "/instance_config/",
+    "/node_",
+    "/opensn/control/v1",
+)
 
 
 class KV:
     def __init__(self, ctx):
         self._ctx = ctx
+
+    def _allowed_prefixes(self):
+        return tuple(getattr(self._ctx, "kv_prefixes", ()) or ("/my_state",))
+
+    def _check_write_key(self, key: str) -> None:
+        if not isinstance(key, str) or not key.startswith("/") or not key.strip("/"):
+            raise ValidationError("key", key, "KV key must be an absolute non-empty path")
+        for reserved in RESERVED_PREFIXES:
+            if key == reserved.rstrip("/") or key.startswith(reserved.rstrip("/") + "/") or key.startswith(reserved):
+                raise Locked(f"KV write to reserved platform/control key {key!r} is disabled")
+        for prefix in self._allowed_prefixes():
+            base = prefix.rstrip("/")
+            if base == "" or key == base or key.startswith(base + "/"):
+                return
+        raise ValidationError("key", key, f"KV writes are limited to application prefixes {self._allowed_prefixes()}")
+
+    def _check_write_prefix(self, prefix: str) -> None:
+        if not isinstance(prefix, str) or not prefix.startswith("/") or prefix.strip("/") == "":
+            raise ValidationError("prefix", prefix, "prefix must be a non-empty application path")
+        cleaned = prefix.rstrip("/")
+        for reserved in RESERVED_PREFIXES:
+            rbase = reserved.rstrip("/")
+            if (
+                cleaned == rbase
+                or cleaned.startswith(rbase + "/")
+                or rbase.startswith(cleaned + "/")
+                or rbase.startswith(cleaned)
+            ):
+                raise Locked(f"KV prefix {prefix!r} overlaps reserved platform/control path")
+        allowed = False
+        for allowed_prefix in self._allowed_prefixes():
+            base = allowed_prefix.rstrip("/")
+            if cleaned == base or cleaned.startswith(base + "/"):
+                allowed = True
+                break
+        if not allowed:
+            raise ValidationError("prefix", prefix, f"KV writes are limited to application prefixes {self._allowed_prefixes()}")
 
     # ---- 读（直接查 etcd，不强依赖本地镜像） ----
     def get(self, key: str, default=None):
@@ -60,6 +108,7 @@ class KV:
 
         值可以是 dict/list/str/bytes；键不存在时当前值为 None。冲突自动重试。
         """
+        self._check_write_key(key)
         for _ in range(tries):
             raw, meta = self._ctx.transport.get(key)
             current = _decode(raw) if raw is not None else None
@@ -74,6 +123,7 @@ class KV:
 
     # ---- 写（走批量队列；在 batch/step 里会合并提交） ----
     def put(self, key: str, value) -> None:
+        self._check_write_key(key)
         if isinstance(value, bytes):
             raw = value
         elif isinstance(value, str):
@@ -83,6 +133,7 @@ class KV:
         write_put_bytes(self._ctx, key, raw)
 
     def put_if_absent(self, key: str, value) -> None:
+        self._check_write_key(key)
         if isinstance(value, bytes):
             raw = value
         elif isinstance(value, str):
@@ -92,9 +143,11 @@ class KV:
         write_put_bytes(self._ctx, key, raw, CREATE)
 
     def delete(self, key: str) -> None:
+        self._check_write_key(key)
         write_delete(self._ctx, key)
 
     def delete_prefix(self, prefix: str) -> None:
+        self._check_write_prefix(prefix)
         for key in list(self.get_prefix(prefix).keys()):
             self.delete(key)
 

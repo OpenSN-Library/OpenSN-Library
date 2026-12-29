@@ -23,7 +23,51 @@ def _config_key(instance) -> str:
     return instance_config(instance.node_index, instance.instance_id)
 
 
+class _StartValue:
+    """兼容 `inst.start` 布尔读取与文档中的 `inst.start()` 启动方法。"""
+
+    __slots__ = ("_value", "_instance")
+
+    def __init__(self, value: bool, instance: "Instance"):
+        self._value = bool(value)
+        self._instance = instance
+
+    def set(self, value: bool) -> None:
+        self._value = bool(value)
+
+    def __bool__(self) -> bool:
+        return self._value
+
+    def __int__(self) -> int:
+        return int(self._value)
+
+    def __repr__(self) -> str:
+        return repr(self._value)
+
+    def __eq__(self, other):
+        if isinstance(other, _StartValue):
+            return self._value == other._value
+        if isinstance(other, bool):
+            return self._value == other
+        if isinstance(other, int):
+            return int(self._value) == other
+        return NotImplemented
+
+    def __ne__(self, other):
+        result = self.__eq__(other)
+        return result if result is NotImplemented else not result
+
+    def __hash__(self) -> int:
+        return hash(self._value)
+
+    def __call__(self):
+        inst = self._instance
+        return inst._require_ctx().instances._set_start(inst, True)
+
+
 def _encode_value(value: Any) -> Any:
+    if isinstance(value, _StartValue):
+        return bool(value)
     if hasattr(value, "to_dict"):
         return value.to_dict()
     if isinstance(value, list):
@@ -165,6 +209,18 @@ class Instance(_JsonMixin):
     connections: Dict[str, Connection] = field(default_factory=dict)
     start: bool = False
     _ctx: Any = field(default=None, init=False, repr=False, compare=False)
+
+    def __setattr__(self, name, value):
+        if name == "start":
+            current = self.__dict__.get("start")
+            if isinstance(value, _StartValue):
+                object.__setattr__(self, name, value)
+            elif isinstance(current, _StartValue):
+                current.set(bool(value))
+            else:
+                object.__setattr__(self, name, _StartValue(bool(value), self))
+            return
+        object.__setattr__(self, name, value)
 
     @classmethod
     def from_json(cls, data: Optional[dict]) -> "Instance":

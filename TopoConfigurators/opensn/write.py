@@ -92,7 +92,7 @@ class WriteBatch:
 
 def write_put(ctx, key: str, obj: Any, expect: Optional[int] = None) -> None:
     batch = current_batch()
-    if batch is not None:
+    if batch is not None and batch._ctx is ctx:
         batch.put(key, obj, expect)
         return
     one = WriteBatch(ctx)
@@ -102,7 +102,7 @@ def write_put(ctx, key: str, obj: Any, expect: Optional[int] = None) -> None:
 
 def write_put_bytes(ctx, key: str, value: bytes, expect: Optional[int] = None) -> None:
     batch = current_batch()
-    if batch is not None:
+    if batch is not None and batch._ctx is ctx:
         batch.put_bytes(key, value, expect)
         return
     one = WriteBatch(ctx)
@@ -112,7 +112,7 @@ def write_put_bytes(ctx, key: str, value: bytes, expect: Optional[int] = None) -
 
 def write_delete(ctx, key: str) -> None:
     batch = current_batch()
-    if batch is not None:
+    if batch is not None and batch._ctx is ctx:
         batch.delete(key)
         return
     one = WriteBatch(ctx)
@@ -193,6 +193,7 @@ def _commit_chunk(ctx, store, transport, puts, deletes) -> None:
                 if not ok:
                     raise _Conflict()
         except (_Conflict, Conflict, EtcdError):
+            transport.check_control_permission()
             if attempts >= ctx.cas_retries:
                 raise Conflict(keys_label(puts, deletes), attempts)
             _refresh(transport, store, [k for k, _v, _e in puts] + list(deletes))

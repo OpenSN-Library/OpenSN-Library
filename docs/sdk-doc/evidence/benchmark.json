@@ -1,0 +1,110 @@
+[
+  {
+    "links": 256,
+    "change_pct": 0.0,
+    "median_ms": 0.006,
+    "p95_ms": 0.0073,
+    "rows_copied": 0,
+    "rows_compared": 0,
+    "puts": 0
+  },
+  {
+    "links": 256,
+    "change_pct": 1.0,
+    "median_ms": 0.0197,
+    "p95_ms": 0.0235,
+    "rows_copied": 12,
+    "rows_compared": 6,
+    "puts": 3
+  },
+  {
+    "links": 256,
+    "change_pct": 10.0,
+    "median_ms": 0.1072,
+    "p95_ms": 0.1151,
+    "rows_copied": 104,
+    "rows_compared": 52,
+    "puts": 26
+  },
+  {
+    "links": 256,
+    "change_pct": 100.0,
+    "median_ms": 1.0113,
+    "p95_ms": 1.0415,
+    "rows_copied": 1024,
+    "rows_compared": 512,
+    "puts": 256
+  },
+  {
+    "links": 1024,
+    "change_pct": 0.0,
+    "median_ms": 0.0101,
+    "p95_ms": 0.0155,
+    "rows_copied": 0,
+    "rows_compared": 0,
+    "puts": 0
+  },
+  {
+    "links": 1024,
+    "change_pct": 1.0,
+    "median_ms": 0.0513,
+    "p95_ms": 0.0623,
+    "rows_copied": 40,
+    "rows_compared": 20,
+    "puts": 10
+  },
+  {
+    "links": 1024,
+    "change_pct": 10.0,
+    "median_ms": 0.4073,
+    "p95_ms": 0.4246,
+    "rows_copied": 408,
+    "rows_compared": 204,
+    "puts": 102
+  },
+  {
+    "links": 1024,
+    "change_pct": 100.0,
+    "median_ms": 4.3403,
+    "p95_ms": 4.5106,
+    "rows_copied": 4096,
+    "rows_compared": 2048,
+    "puts": 1024
+  },
+  {
+    "links": 4096,
+    "change_pct": 0.0,
+    "median_ms": 0.0272,
+    "p95_ms": 0.0315,
+    "rows_copied": 0,
+    "rows_compared": 0,
+    "puts": 0
+  },
+  {
+    "links": 4096,
+    "change_pct": 1.0,
+    "median_ms": 0.2384,
+    "p95_ms": 0.2591,
+    "rows_copied": 164,
+    "rows_compared": 82,
+    "puts": 41
+  },
+  {
+    "links": 4096,
+    "change_pct": 10.0,
+    "median_ms": 1.9065,
+    "p95_ms": 2.0515,
+    "rows_copied": 1640,
+    "rows_compared": 820,
+    "puts": 410
+  },
+  {
+    "links": 4096,
+    "change_pct": 100.0,
+    "median_ms": 21.469,
+    "p95_ms": 30.894,
+    "rows_copied": 16384,
+    "rows_compared": 8192,
+    "puts": 4096
+  }
+]

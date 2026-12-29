@@ -11,6 +11,10 @@ import (
 )
 
 func UpdateWebShellRequest(nodeIndex int, webShellRequest *model.WebShellAllocRequest) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	webShellRequestKeyBase := fmt.Sprintf(key.NodeWebshellRequestKeyTemplate, nodeIndex)
 	webShellRequestKey := fmt.Sprintf("%s/%s", webShellRequestKeyBase, webShellRequest.WebShellID)
 	webShellRequestSeq, err := json.Marshal(webShellRequest)
@@ -29,6 +33,10 @@ func UpdateWebShellRequest(nodeIndex int, webShellRequest *model.WebShellAllocRe
 }
 
 func UpdateGetWebshellInfo(nodeIndex int, webShellID string, info *model.WebShellAllocInfo) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	info.WebShellID = webShellID
 	webShellInfoKeyBase := fmt.Sprintf(key.NodeWebshellInfoKeyTemplate, nodeIndex)
 	webShellInfoKey := fmt.Sprintf("%s/%s", webShellInfoKeyBase, webShellID)
@@ -48,6 +56,10 @@ func UpdateGetWebshellInfo(nodeIndex int, webShellID string, info *model.WebShel
 }
 
 func DelGetWebshellInfo(nodeIndex int, webShellID string) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	webShellInfoKeyBase := fmt.Sprintf(key.NodeWebshellInfoKeyTemplate, nodeIndex)
 	webShellInfoKey := fmt.Sprintf("%s/%s", webShellInfoKeyBase, webShellID)
 	_, err := utils.EtcdClient.Delete(context.Background(), webShellInfoKey)
@@ -108,6 +120,10 @@ func GetWebshellInfo(nodeIndex int, webShellID string) (*model.WebShellAllocInfo
 }
 
 func DeleteWebshellRequest(nodeIndex int, webShellID string) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
+
 	webShellRequestKeyBase := fmt.Sprintf(key.NodeWebshellRequestKeyTemplate, nodeIndex)
 	webShellRequestKey := fmt.Sprintf("%s/%s", webShellRequestKeyBase, webShellID)
 	_, err := utils.EtcdClient.Delete(context.Background(), webShellRequestKey)

@@ -50,6 +50,12 @@ class _Transactions:
     def mod(self, key):
         return _Compare("mod", key)
 
+    def version(self, key):
+        return _Compare("version", key)
+
+    def value(self, key):
+        return _Compare("value", key)
+
     def put(self, key, value):
         return _Op("put", key, value if isinstance(value, bytes) else str(value).encode("utf-8"))
 
@@ -147,6 +153,12 @@ class FakeEtcd:
             return entry is None
         if item.kind == "mod":
             return entry is not None and entry[1] == item.value
+        if item.kind == "version":
+            return (entry[3] if entry is not None else 0) == int(item.value)
+        if item.kind == "value":
+            actual = entry[0] if entry is not None else b""
+            expected = item.value.encode("utf-8") if isinstance(item.value, str) else item.value
+            return actual == expected
         return False
 
     def _apply_put(self, key, value):

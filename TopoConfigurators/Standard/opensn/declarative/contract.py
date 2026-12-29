@@ -11,13 +11,15 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..errors import ContractError
 
 LINK_SET_FIELDS = ("delay_us", "loss_1e4", "rate_Bps")
 LAT_LIMIT_NRAD = int(math.pi / 2 * 1e9) + 1
 LON_LIMIT_NRAD = int(math.pi * 1e9) + 1
+INT64_MIN = -(2 ** 63)
+INT64_MAX = 2 ** 63 - 1
 
 
 def _fail(code: str, message: str = "", path=None):
@@ -26,6 +28,10 @@ def _fail(code: str, message: str = "", path=None):
 
 def _is_int(value: Any) -> bool:
     return type(value) is int
+
+
+def _is_int64(value: Any) -> bool:
+    return type(value) is int and INT64_MIN <= value <= INT64_MAX
 
 
 @dataclass(frozen=True)
@@ -63,6 +69,7 @@ class Binding:
     instances: Dict[str, BindingInstance]
     links: Dict[str, BindingLink]
     raw: Dict[str, Any] = field(default_factory=dict)
+    binding_version: str = ""
 
 
 @dataclass
@@ -84,6 +91,18 @@ class FrameUpdate:
         }
 
 
+@dataclass
+class FrameCandidate:
+    """候选帧增量：预览不修改已确认校验器状态，确认后才应用。"""
+
+    update: FrameUpdate
+    affected_tables: Dict[str, List[Dict[str, Any]]]
+    positions: Dict[str, Dict[str, float]]
+    event_id: Optional[str]
+    previous_time: int
+    next_seq: int
+
+
 # ---------------------------------------------------------------------------
 # 场景 / 绑定解析
 # ---------------------------------------------------------------------------
@@ -95,12 +114,12 @@ def _normalize_initial_row(row: Any) -> Dict[str, Any]:
         if name not in row:
             _fail("InvalidField", f"missing initial field {name}")
     connect = row["connect"]
-    if not isinstance(connect, bool) and not (_is_int(connect) and connect in (0, 1)):
+    if not isinstance(connect, bool) and not (_is_int64(connect) and connect in (0, 1)):
         _fail("InvalidField", "connect must be bool or 0/1")
     out["connect"] = bool(connect)
     for name in ("delay_us", "loss_1e4", "rate_Bps"):
         value = row[name]
-        if not _is_int(value) or value < 0 or (name == "loss_1e4" and value > 10000):
+        if not _is_int64(value) or value < 0 or (name == "loss_1e4" and value > 10000):
             _fail("BadUnit", f"invalid {name}", ("scenario", name))
         out[name] = value
     return out
@@ -143,13 +162,15 @@ def parse_scenario(raw: Mapping[str, Any]) -> Scenario:
         if logical_id in links:
             _fail("InvalidField", f"duplicate logical link {logical_id}")
         generation = item.get("generation")
-        if not _is_int(generation) or generation < 0:
+        if not _is_int64(generation) or generation < 0:
             _fail("InvalidField", "link generation must be a non-negative int")
         endpoints = item.get("endpoints")
         if not isinstance(endpoints, (list, tuple)) or len(endpoints) != 2:
             _fail("InvalidField", "link endpoints must contain exactly two logical ids")
-        endpoints_t = tuple(str(e) for e in endpoints)
-        if any(not e for e in endpoints_t) or endpoints_t[0] == endpoints_t[1]:
+        if not all(isinstance(e, str) and e for e in endpoints):
+            _fail("InvalidField", "endpoints must be non-empty strings")
+        endpoints_t = (endpoints[0], endpoints[1])
+        if endpoints_t[0] == endpoints_t[1]:
             _fail("InvalidField", "link endpoints must be distinct")
         initial = item.get("initial")
         if not isinstance(initial, list) or len(initial) != 2:
@@ -179,7 +200,7 @@ def parse_binding(raw: Mapping[str, Any], scenario: Scenario) -> Binding:
         node_index = info.get("node_index")
         if not isinstance(inst_id, str) or not inst_id:
             _fail("InvalidField", "instance_id must be a non-empty string")
-        if not _is_int(node_index) or node_index < 0:
+        if not _is_int64(node_index) or node_index < 0:
             _fail("InvalidField", "node_index must be a non-negative int")
         instances[str(logical_id)] = BindingInstance(str(logical_id), inst_id, node_index)
 
@@ -187,6 +208,7 @@ def parse_binding(raw: Mapping[str, Any], scenario: Scenario) -> Binding:
     if not isinstance(raw_links, Mapping):
         _fail("InvalidField", "binding.links must be an object")
     links: Dict[str, BindingLink] = {}
+    physical_keys: Dict[str, Tuple[str, str]] = {}
     for logical_id, link in scenario.links.items():
         info = raw_links.get(logical_id)
         if not isinstance(info, Mapping):
@@ -195,7 +217,7 @@ def parse_binding(raw: Mapping[str, Any], scenario: Scenario) -> Binding:
         if not isinstance(link_id, str) or not link_id:
             _fail("InvalidField", "link_id must be a non-empty string")
         generation = info.get("generation")
-        if not _is_int(generation) or generation != link.generation:
+        if not _is_int64(generation) or generation != link.generation:
             _fail("StaleGeneration", "binding generation does not match scenario", ("binding", "links", logical_id, "generation"))
         for endpoint in link.endpoints:
             if endpoint not in instances:
@@ -205,8 +227,25 @@ def parse_binding(raw: Mapping[str, Any], scenario: Scenario) -> Binding:
             # 单版本仅支持跨宿主的两端链路上报；同宿主只能标记不支持。
             _fail("UnsupportedSide", "same-host link endpoints are not supported by this adapter",
                   ("binding", "instances"))
-        links[logical_id] = BindingLink(logical_id, link_id, generation)
-    return Binding(scenario_id=scenario.scenario_id, instances=instances, links=links, raw=dict(raw))
+        bound = BindingLink(logical_id, link_id, generation)
+        links[logical_id] = bound
+        for endpoint, node_index in zip(link.endpoints, nodes):
+            physical_key = f"/node_{node_index}/link_parameter/{link_id}"
+            if physical_key in physical_keys:
+                other = physical_keys[physical_key]
+                _fail("FieldConflict", f"physical key collision {physical_key} between {other} and {(logical_id, endpoint)}")
+            physical_keys[physical_key] = (logical_id, endpoint)
+    binding_version = json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    import hashlib
+
+    version = hashlib.sha256(binding_version).hexdigest()[:16]
+    return Binding(
+        scenario_id=scenario.scenario_id,
+        instances=instances,
+        links=links,
+        raw=dict(raw),
+        binding_version=version,
+    )
 
 
 def load_json(path) -> Any:
@@ -258,13 +297,13 @@ def physical_link_keys(scenario: Scenario, binding: Binding, logical_id: str):
 
 
 # ---------------------------------------------------------------------------
-# 增量校验器：供参考 planner 与 Controller.stage 共用
+# 增量校验器：已确认状态 + 可撤销候选增量
 # ---------------------------------------------------------------------------
 class TraceValidator:
     """按轨迹顺序校验并计算每帧物理写集。
 
-    维护逻辑表格状态（包括尚未提交但已 stage 的变更），同一份校验逻辑
-    用于导出合同样例与在线回放。
+    预览只计算受影响行/位置/事件的 delta，不推进已确认状态；确认后才提交。
+    逻辑 ID 到端点、物理键、实例绑定均已索引，单条变化不扫描全部链路。
     """
 
     def __init__(self, scenario: Scenario, binding: Binding):
@@ -278,26 +317,38 @@ class TraceValidator:
         self.previous_time = -1
         self.expected_seq = 1
         self.seen_events = set()
+        self._physical_keys: Dict[str, List[Tuple[str, int, str]]] = {
+            lid: physical_link_keys(scenario, binding, lid) for lid in scenario.links
+        }
+        self.rows_copied = 0
+        self.rows_compared = 0
 
     def _target_link(self, obj: Mapping[str, Any]):
         logical_id = obj.get("id")
+        if not isinstance(logical_id, str):
+            _fail("UnknownID", f"unknown logical id {logical_id!r}")
         link = self.scenario.links.get(logical_id)
         if link is None:
             _fail("UnknownID", f"unknown logical id {logical_id!r}")
         generation = obj.get("generation")
-        if not _is_int(generation) or generation != link.generation:
+        if not _is_int64(generation) or generation != link.generation:
             _fail("StaleGeneration", "stale link generation")
         return link
 
-    def apply(self, frame: Mapping[str, Any]) -> FrameUpdate:
+    def preview(self, frame: Mapping[str, Any]) -> FrameCandidate:
         if not isinstance(frame, Mapping):
             _fail("InvalidField", "frame must be an object")
         seq = frame.get("seq")
-        if not _is_int(seq) or seq != self.expected_seq:
+        if not _is_int64(seq) or seq != self.expected_seq:
             _fail("SequenceGap", f"expected seq {self.expected_seq}, got {seq!r}")
         offset_ns = frame.get("offset_ns")
-        if not _is_int(offset_ns) or offset_ns < 0 or offset_ns < self.previous_time:
-            _fail("TimeOrder", "offset_ns must be non-negative and monotonic")
+        if (
+            not _is_int64(offset_ns)
+            or offset_ns < 0
+            or offset_ns > INT64_MAX
+            or offset_ns < self.previous_time
+        ):
+            _fail("TimeOrder", "offset_ns must be a non-negative int64 and monotonic")
 
         state = frame.get("state", [])
         if state is None:
@@ -305,14 +356,26 @@ class TraceValidator:
         if not isinstance(state, list):
             _fail("InvalidField", "frame.state must be a list")
         event = frame.get("event")
-        if event and state:
+        if event is not None and not isinstance(event, Mapping):
+            _fail("InvalidField", "event must be an object or null")
+        event_truthy = isinstance(event, Mapping) and len(event) > 0
+        if event_truthy and state:
             _fail("EventMustBeSeparate", "event frame must not contain state patches")
 
-        previous_time = self.previous_time
-        self.previous_time = offset_ns
-        base_tables = copy.deepcopy(self.tables)
+        affected_tables: Dict[str, List[Dict[str, Any]]] = {}
+        affected_order: List[str] = []
+        new_positions: Dict[str, Dict[str, float]] = {}
         puts: Dict[str, Dict[str, Any]] = {}
         touched = set()
+
+        def ensure_link(logical_id: str) -> List[Dict[str, Any]]:
+            rows = affected_tables.get(logical_id)
+            if rows is None:
+                rows = [dict(row) for row in self.tables[logical_id]]
+                self.rows_copied += len(rows)
+                affected_tables[logical_id] = rows
+                affected_order.append(logical_id)
+            return rows
 
         for item in state:
             if not isinstance(item, Mapping):
@@ -320,7 +383,7 @@ class TraceValidator:
             kind = item.get("kind")
             if kind == "position":
                 logical_id = item.get("id")
-                if logical_id not in self.binding.instances:
+                if not isinstance(logical_id, str) or logical_id not in self.binding.instances:
                     _fail("UnknownID", f"unknown logical instance {logical_id!r}")
                 inst = self.binding.instances[logical_id]
                 key = "/position/" + inst.instance_id
@@ -331,9 +394,9 @@ class TraceValidator:
                 lon = item.get("lon_nrad")
                 alt = item.get("alt_mm")
                 if (
-                    not _is_int(lat)
-                    or not _is_int(lon)
-                    or not _is_int(alt)
+                    not _is_int64(lat)
+                    or not _is_int64(lon)
+                    or not _is_int64(alt)
                     or abs(lat) > LAT_LIMIT_NRAD
                     or abs(lon) > LON_LIMIT_NRAD
                 ):
@@ -343,20 +406,21 @@ class TraceValidator:
                     "longitude": lon / 1e9,
                     "altitude": alt / 1e3,
                 }
-                if self.positions.get(key) != value:
-                    self.positions[key] = value
+                current = new_positions.get(key, self.positions.get(key))
+                if current != value:
+                    new_positions[key] = value
                     puts[key] = value
                 continue
             if kind != "link":
                 _fail("UnsupportedKind", f"unsupported state kind {kind!r}")
-            logical_id = item.get("id")
             link = self._target_link(item)
             side = item.get("side")
-            if not _is_int(side) or side not in (0, 1) or side >= len(link.endpoints):
+            if not _is_int64(side) or side not in (0, 1) or side >= len(link.endpoints):
                 _fail("InvalidSide", f"invalid side {side!r}")
             patch = item.get("set")
             if not isinstance(patch, Mapping):
                 _fail("InvalidField", "link state.set must be an object")
+            rows = ensure_link(link.logical_id)
             for name, value in patch.items():
                 if name not in LINK_SET_FIELDS:
                     _fail("InvalidField", f"invalid link field {name!r}")
@@ -364,14 +428,12 @@ class TraceValidator:
                 if marker in touched:
                     _fail("FieldConflict", f"overlapping write to {link.logical_id} side {side} field {name}")
                 touched.add(marker)
-                if not _is_int(value) or value < 0 or (name == "loss_1e4" and value > 10000):
+                if not _is_int64(value) or value < 0 or (name == "loss_1e4" and value > 10000):
                     _fail("BadUnit", f"invalid {name} value {value!r}")
-                self.tables[link.logical_id][side][name] = value
+                rows[side][name] = value
 
         event_id = None
-        if event:
-            if not isinstance(event, Mapping):
-                _fail("InvalidField", "event must be an object")
+        if event_truthy:
             link = self._target_link(event)
             if event.get("kind") != "link.connectivity":
                 _fail("UnsupportedEvent", f"unsupported event kind {event.get('kind')!r}")
@@ -383,27 +445,142 @@ class TraceValidator:
             connect = event.get("connect")
             if type(connect) is not bool:
                 _fail("InvalidField", "connect must be bool")
-            self.seen_events.add(event_id)
-            for row in self.tables[link.logical_id]:
+            rows = ensure_link(link.logical_id)
+            for row in rows:
                 row["connect"] = connect
 
-        for logical_id in self.scenario.links:
-            link = self.scenario.links[logical_id]
-            keys = physical_link_keys(self.scenario, self.binding, logical_id)
-            for side, (endpoint, node_index, key) in enumerate(keys):
-                row = self.tables[logical_id][side]
-                if row != base_tables[logical_id][side]:
-                    puts[key] = convert_link_row(row)
+        for logical_id in affected_order:
+            rows = affected_tables[logical_id]
+            base_rows = self.tables[logical_id]
+            for side, (_endpoint, _node_index, key) in enumerate(self._physical_keys[logical_id]):
+                self.rows_compared += 1
+                if rows[side] != base_rows[side]:
+                    puts[key] = convert_link_row(rows[side])
 
-        self.expected_seq += 1
         kind = "event" if event_id is not None else "state"
-        return FrameUpdate(
+        update = FrameUpdate(
             seq=seq,
             offset_ns=offset_ns,
             event_id=event_id,
             puts=puts,
             kind=kind,
         )
+        return FrameCandidate(
+            update=update,
+            affected_tables=affected_tables,
+            positions=new_positions,
+            event_id=event_id,
+            previous_time=offset_ns,
+            next_seq=self.expected_seq + 1,
+        )
+
+    def commit_candidate(self, candidate: FrameCandidate) -> None:
+        for logical_id, rows in candidate.affected_tables.items():
+            self.tables[logical_id] = [dict(row) for row in rows]
+            self.rows_copied += len(rows)
+        for key, value in candidate.positions.items():
+            self.positions[key] = dict(value)
+        if candidate.event_id is not None:
+            self.seen_events.add(candidate.event_id)
+        self.previous_time = candidate.previous_time
+        self.expected_seq = candidate.next_seq
+
+    def apply(self, frame: Mapping[str, Any]) -> FrameUpdate:
+        candidate = self.preview(frame)
+        self.commit_candidate(candidate)
+        return candidate.update
+
+    def export_state(self) -> Dict[str, Any]:
+        return {
+            "tables": {
+                lid: [dict(row) for row in rows] for lid, rows in self.tables.items()
+            },
+            "positions": {k: dict(v) for k, v in self.positions.items()},
+            "previous_time": int(self.previous_time),
+            "expected_seq": int(self.expected_seq),
+            "seen_events": sorted(self.seen_events),
+        }
+
+    def export_candidate_state(self, candidate: FrameCandidate) -> Dict[str, Any]:
+        tables = {lid: [dict(row) for row in rows] for lid, rows in self.tables.items()}
+        for lid, rows in candidate.affected_tables.items():
+            tables[lid] = [dict(row) for row in rows]
+        positions = {k: dict(v) for k, v in self.positions.items()}
+        for key, val in candidate.positions.items():
+            positions[key] = dict(val)
+        seen = set(self.seen_events)
+        if candidate.event_id is not None:
+            seen.add(candidate.event_id)
+        return {
+            "tables": tables,
+            "positions": positions,
+            "previous_time": int(candidate.previous_time),
+            "expected_seq": int(candidate.next_seq),
+            "seen_events": sorted(seen),
+        }
+
+    def load_state(self, state: Mapping[str, Any]) -> None:
+        if not isinstance(state, Mapping):
+            _fail("InvalidField", "validator state must be an object")
+        tables_raw = state.get("tables")
+        if not isinstance(tables_raw, Mapping) or set(tables_raw.keys()) != set(self.scenario.links.keys()):
+            _fail("BindingMismatch", "validator state does not match scenario links")
+        tables: Dict[str, List[Dict[str, Any]]] = {}
+        for logical_id, rows_raw in tables_raw.items():
+            if not isinstance(rows_raw, list) or len(rows_raw) != 2:
+                _fail("InvalidField", "validator state rows invalid")
+            rows = []
+            for row_raw in rows_raw:
+                if not isinstance(row_raw, Mapping):
+                    _fail("InvalidField", "validator state row invalid")
+                row = {}
+                for name in ("connect", "delay_us", "loss_1e4", "rate_Bps"):
+                    if name not in row_raw:
+                        _fail("InvalidField", "validator state row missing field")
+                if type(row_raw["connect"]) is not bool:
+                    _fail("InvalidField", "validator state connect invalid")
+                row["connect"] = row_raw["connect"]
+                for name in ("delay_us", "loss_1e4", "rate_Bps"):
+                    value = row_raw[name]
+                    if not _is_int64(value) or value < 0 or (name == "loss_1e4" and value > 10000):
+                        _fail("BadUnit", "validator state number invalid")
+                    row[name] = value
+                rows.append(row)
+            tables[str(logical_id)] = rows
+        positions_raw = state.get("positions", {})
+        if not isinstance(positions_raw, Mapping):
+            _fail("InvalidField", "validator state positions invalid")
+        positions: Dict[str, Dict[str, float]] = {}
+        for key, val in positions_raw.items():
+            if not isinstance(key, str) or not isinstance(val, Mapping):
+                _fail("InvalidField", "validator state position invalid")
+            try:
+                positions[key] = {
+                    "latitude": float(val["latitude"]),
+                    "longitude": float(val["longitude"]),
+                    "altitude": float(val["altitude"]),
+                }
+            except (KeyError, TypeError, ValueError):
+                _fail("InvalidField", "validator state position invalid")
+        previous_time = state.get("previous_time")
+        if not _is_int64(previous_time):
+            _fail("InvalidField", "validator state time invalid")
+        expected_seq = state.get("expected_seq")
+        if not _is_int64(expected_seq) or expected_seq < 1:
+            _fail("InvalidField", "validator state seq invalid")
+        seen_raw = state.get("seen_events", [])
+        if not isinstance(seen_raw, list) or not all(isinstance(x, str) for x in seen_raw):
+            _fail("InvalidField", "validator state events invalid")
+        self.tables = tables
+        self.positions = positions
+        self.previous_time = previous_time
+        self.expected_seq = expected_seq
+        self.seen_events = set(seen_raw)
+
+    def clone(self) -> "TraceValidator":
+        other = TraceValidator(self.scenario, self.binding)
+        other.load_state(self.export_state())
+        return other
 
 
 def plan_trace(

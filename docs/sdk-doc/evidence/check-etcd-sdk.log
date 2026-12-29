@@ -1,0 +1,33 @@
+PASS initialize durable manual mode
+PASS claim mode + leased owner atomically
+PASS reject a delayed manual write
+PASS delayed manual write did not touch data
+PASS exclude a competing controller
+PASS commit two link records atomically
+PASS receipt, head and both link records share a revision
+PASS preserve link parameter JSON payload
+PASS same request cannot execute twice after a lost response
+PASS lost response returns UNKNOWN
+PASS receipt confirms applied unknown commit
+PASS resolve reads durable receipt without duplicate apply
+PASS business value changed exactly once
+PASS second lost response returns UNKNOWN
+PASS same op_id retry is idempotent
+PASS revoke removes only the owner; mode and data survive
+PASS missing owner alone does not reopen editing
+PASS takeover issues a new epoch
+PASS stale writes fail after takeover
+PASS old owner cannot release the new lock
+PASS new epoch commits after sync
+PASS read stable prior snapshot by revision
+PASS versioned read returns prior value
+PASS reject stale per-key revision
+PASS explicit handoff to manual mode
+PASS reject manual ABA after round trip through managed mode
+PASS fresh manual write succeeds
+PASS real TTL expiry removes owner but keeps managed mode
+PASS real TTL expiry fences an old writer
+PASS stale mode revision cannot write after TTL expiry
+PASS expired writer did not leave data
+PASS paginated snapshot reads 5x1MiB values under 4MiB response limit
+ALL PASS 32 checks

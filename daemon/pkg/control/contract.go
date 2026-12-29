@@ -296,6 +296,7 @@ func parseBinding(raw any, scenario *scenarioInfo) (*bindingInfo, error) {
 	if !ok {
 		return nil, contractFail("InvalidField")
 	}
+	physicalKeys := map[string]string{}
 	for _, logical := range scenario.order {
 		link := scenario.links[logical]
 		infoVal, exists := rawLinks[logical]
@@ -321,6 +322,12 @@ func parseBinding(raw any, scenario *scenarioInfo) (*bindingInfo, error) {
 				return nil, contractFail("UnsupportedSide")
 			}
 			seenNodes[inst.nodeIndex] = true
+			physicalKey := fmt.Sprintf("/node_%d/link_parameter/%s", inst.nodeIndex, linkID)
+			if prev, dup := physicalKeys[physicalKey]; dup {
+				_ = prev
+				return nil, contractFail("FieldConflict")
+			}
+			physicalKeys[physicalKey] = logical + "/" + ep
 		}
 		out.links[logical] = bindingLink{linkID: linkID, generation: generation}
 	}
@@ -373,6 +380,7 @@ type traceValidator struct {
 	scenario     *scenarioInfo
 	binding      *bindingInfo
 	tables       map[string][]map[string]any
+	physicalKeys map[string][2]string
 	positions    map[string]map[string]any
 	previousTime int64
 	expectedSeq  int
@@ -381,26 +389,34 @@ type traceValidator struct {
 
 func newTraceValidator(scenario *scenarioInfo, binding *bindingInfo) *traceValidator {
 	tables := map[string][]map[string]any{}
+	physicalKeys := map[string][2]string{}
 	for _, logical := range scenario.order {
 		link := scenario.links[logical]
 		rows := make([]map[string]any, 2)
 		rows[0] = copyRow(link.initial[0])
 		rows[1] = copyRow(link.initial[1])
 		tables[logical] = rows
+		var keys [2]string
+		bound := binding.links[logical]
+		for side, endpoint := range link.endpoints {
+			inst := binding.instances[endpoint]
+			keys[side] = fmt.Sprintf("/node_%d/link_parameter/%s", inst.nodeIndex, bound.linkID)
+		}
+		physicalKeys[logical] = keys
 	}
 	return &traceValidator{
-		scenario: scenario, binding: binding, tables: tables,
+		scenario: scenario, binding: binding, tables: tables, physicalKeys: physicalKeys,
 		positions: map[string]map[string]any{}, previousTime: -1,
 		expectedSeq: 1, seenEvents: map[string]bool{},
 	}
 }
 
 func (v *traceValidator) targetLink(obj map[string]any) (*normalizedLink, error) {
-	logical, ok := asString(obj["id"])
+	logicalVal, ok := asString(obj["id"])
 	if !ok {
 		return nil, contractFail("UnknownID")
 	}
-	link, exists := v.scenario.links[logical]
+	link, exists := v.scenario.links[logicalVal]
 	if !exists {
 		return nil, contractFail("UnknownID")
 	}
@@ -411,7 +427,17 @@ func (v *traceValidator) targetLink(obj map[string]any) (*normalizedLink, error)
 	return link, nil
 }
 
-func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
+type frameCandidate struct {
+	plan          *FramePlan
+	affected      map[string][]map[string]any
+	affectedOrder []string
+	positions     map[string]map[string]any
+	eventID       *string
+	previousTime  int64
+	nextSeq       int
+}
+
+func (v *traceValidator) preview(frameVal any) (*frameCandidate, error) {
 	frame, ok := asObject(frameVal)
 	if !ok {
 		return nil, contractFail("InvalidField")
@@ -436,23 +462,32 @@ func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
 	var event map[string]any
 	eventTruthy := false
 	if hasEvent && eventVal != nil {
-		if evObj, ok := asObject(eventVal); ok {
-			if len(evObj) > 0 {
-				event = evObj
-				eventTruthy = true
-			}
-		} else {
+		evObj, ok := asObject(eventVal)
+		if !ok {
 			return nil, contractFail("InvalidField")
+		}
+		if len(evObj) > 0 {
+			event = evObj
+			eventTruthy = true
 		}
 	}
 	if eventTruthy && len(state) > 0 {
 		return nil, contractFail("EventMustBeSeparate")
 	}
-	v.previousTime = offset
-	baseTables := map[string][]map[string]any{}
-	for logical, rows := range v.tables {
-		baseTables[logical] = []map[string]any{copyRow(rows[0]), copyRow(rows[1])}
+
+	affected := map[string][]map[string]any{}
+	affectedOrder := make([]string, 0)
+	ensureLink := func(logical string) []map[string]any {
+		if rows, exists := affected[logical]; exists {
+			return rows
+		}
+		baseRows := v.tables[logical]
+		rows := []map[string]any{copyRow(baseRows[0]), copyRow(baseRows[1])}
+		affected[logical] = rows
+		affectedOrder = append(affectedOrder, logical)
+		return rows
 	}
+	newPositions := map[string]map[string]any{}
 	puts := map[string]map[string]any{}
 	touched := map[string]bool{}
 	for _, itemVal := range state {
@@ -490,9 +525,12 @@ func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
 				"longitude": float64(lon) / 1e9,
 				"altitude":  float64(alt) / 1e3,
 			}
-			prev, existsPrev := v.positions[key]
-			if !existsPrev || prev["latitude"] != value["latitude"] || prev["longitude"] != value["longitude"] || prev["altitude"] != value["altitude"] {
-				v.positions[key] = value
+			current, existsNow := newPositions[key]
+			if !existsNow {
+				current, existsNow = v.positions[key]
+			}
+			if !existsNow || !rowEqual(current, value) {
+				newPositions[key] = value
 				puts[key] = value
 			}
 			continue
@@ -513,6 +551,7 @@ func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
 		if !exists || !ok {
 			return nil, contractFail("InvalidField")
 		}
+		rows := ensureLink(link.logicalID)
 		for _, name := range sortedKeys(patch) {
 			if name != "delay_us" && name != "loss_1e4" && name != "rate_Bps" {
 				return nil, contractFail("InvalidField")
@@ -526,7 +565,7 @@ func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
 			if !ok || value < 0 || (name == "loss_1e4" && value > 10000) {
 				return nil, contractFail("BadUnit")
 			}
-			v.tables[link.logicalID][side][name] = value
+			rows[side][name] = value
 		}
 	}
 	var eventID *string
@@ -549,29 +588,51 @@ func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
 		if !ok {
 			return nil, contractFail("InvalidField")
 		}
-		v.seenEvents[rawEventID] = true
-		idCopy := rawEventID
-		eventID = &idCopy
-		for _, row := range v.tables[link.logicalID] {
+		rows := ensureLink(link.logicalID)
+		for _, row := range rows {
 			row["connect"] = connect
 		}
+		idCopy := rawEventID
+		eventID = &idCopy
 	}
-	for _, logical := range v.scenario.order {
-		link := v.scenario.links[logical]
+	for _, logical := range affectedOrder {
+		rows := affected[logical]
+		baseRows := v.tables[logical]
 		for side := 0; side < 2; side++ {
-			row := v.tables[logical][side]
-			if rowEqual(row, baseTables[logical][side]) {
+			if rowEqual(rows[side], baseRows[side]) {
 				continue
 			}
-			endpoint := link.endpoints[side]
-			inst := v.binding.instances[endpoint]
-			bound := v.binding.links[logical]
-			key := fmt.Sprintf("/node_%d/link_parameter/%s", inst.nodeIndex, bound.linkID)
-			puts[key] = convertRow(row)
+			puts[v.physicalKeys[logical][side]] = convertRow(rows[side])
 		}
 	}
-	v.expectedSeq++
-	return &FramePlan{Seq: int(seq), OffsetNS: offset, EventID: eventID, Puts: puts}, nil
+	return &frameCandidate{
+		plan: &FramePlan{Seq: int(seq), OffsetNS: offset, EventID: eventID, Puts: puts},
+		affected: affected, affectedOrder: affectedOrder, positions: newPositions,
+		eventID: eventID, previousTime: offset, nextSeq: v.expectedSeq + 1,
+	}, nil
+}
+
+func (v *traceValidator) commitCandidate(c *frameCandidate) {
+	for logical, rows := range c.affected {
+		v.tables[logical] = []map[string]any{copyRow(rows[0]), copyRow(rows[1])}
+	}
+	for key, val := range c.positions {
+		v.positions[key] = val
+	}
+	if c.eventID != nil {
+		v.seenEvents[*c.eventID] = true
+	}
+	v.previousTime = c.previousTime
+	v.expectedSeq = c.nextSeq
+}
+
+func (v *traceValidator) apply(frameVal any) (*FramePlan, error) {
+	candidate, err := v.preview(frameVal)
+	if err != nil {
+		return nil, err
+	}
+	v.commitCandidate(candidate)
+	return candidate.plan, nil
 }
 
 // PlanTrace validates the contract and returns per-frame physical write sets.

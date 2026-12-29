@@ -24,13 +24,7 @@ func GetEmulationInfo() (*model.EmulationInfo, error) {
 	}
 
 	if len(etcdNodeInfo.Kvs) <= 0 {
-		newInfo, _ := json.Marshal(model.EmulationInfo{})
-
-		utils.EtcdClient.Put(
-			context.Background(),
-			key.EmulationConfigKey,
-			string(newInfo),
-		)
+		// 读请求禁止自动创建默认配置；空环境由显式初始化任务处理。
 		return &model.EmulationInfo{}, nil
 	}
 
@@ -48,6 +42,9 @@ func GetEmulationInfo() (*model.EmulationInfo, error) {
 }
 
 func UpdateEmulationInfo(update func(*model.EmulationInfo) error) error {
+	if _, err := utils.CheckManualWriteAllowed(context.Background()); err != nil {
+		return err
+	}
 	_, err := concurrency.NewSTM(utils.EtcdClient, func(s concurrency.STM) error {
 		etcdEmulationInfo := s.Get(key.EmulationConfigKey)
 		updateEmulationInfo := new(model.EmulationInfo)

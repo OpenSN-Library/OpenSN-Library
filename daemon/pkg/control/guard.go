@@ -121,7 +121,21 @@ func BuildManualWrite(modeRevision int64, dataCompares []Compare, ops []Op) TxnR
 }
 
 // BuildAcquire builds the atomic manual -> managed:<run> claim transition.
-func BuildAcquire(runID, sessionID string, modeRevision int64, initialHead []byte) TxnRequest {
+// The owner key must be attached to a real non-zero lease so only the owner
+// expires when keepalive stops; zero lease is rejected.
+func BuildAcquire(runID, sessionID string, modeRevision, leaseID int64, initialHead []byte) (TxnRequest, error) {
+	if err := ValidateSegment("run_id", runID); err != nil {
+		return TxnRequest{}, err
+	}
+	if err := ValidateSegment("session_id", sessionID); err != nil {
+		return TxnRequest{}, err
+	}
+	if leaseID <= 0 {
+		return TxnRequest{}, fmt.Errorf("acquire requires a non-zero lease id")
+	}
+	if len(initialHead) == 0 {
+		return TxnRequest{}, fmt.Errorf("acquire requires initial head metadata")
+	}
 	return TxnRequest{
 		Compares: []Compare{
 			ValueCompare(ModeKey, "manual"),
@@ -131,15 +145,24 @@ func BuildAcquire(runID, sessionID string, modeRevision int64, initialHead []byt
 		},
 		Success: []Op{
 			PutOp(ModeKey, []byte(ModeValue(runID)), 0),
-			PutOp(OwnerKey, []byte(sessionID), 0),
+			PutOp(OwnerKey, []byte(sessionID), leaseID),
 			PutOp(HeadKey(runID), initialHead, 0),
 		},
-	}
+	}, nil
 }
 
 // BuildTakeover compares the original managed mode revision, run identity and
 // absent owner, then issues a new owner session/epoch while keeping mode durable.
-func BuildTakeover(runID, sessionID string, modeRevision, headModRevision int64, leaseID int64) TxnRequest {
+func BuildTakeover(runID, sessionID string, modeRevision, headModRevision int64, leaseID int64) (TxnRequest, error) {
+	if err := ValidateSegment("run_id", runID); err != nil {
+		return TxnRequest{}, err
+	}
+	if err := ValidateSegment("session_id", sessionID); err != nil {
+		return TxnRequest{}, err
+	}
+	if leaseID <= 0 {
+		return TxnRequest{}, fmt.Errorf("takeover requires a non-zero lease id")
+	}
 	return TxnRequest{
 		Compares: []Compare{
 			ValueCompare(ModeKey, ModeValue(runID)),
@@ -151,7 +174,7 @@ func BuildTakeover(runID, sessionID string, modeRevision, headModRevision int64,
 			PutOp(ModeKey, []byte(ModeValue(runID)), 0),
 			PutOp(OwnerKey, []byte(sessionID), leaseID),
 		},
-	}
+	}, nil
 }
 
 func BuildHandoff(s Session, headModRevision int64) TxnRequest {
