@@ -2,7 +2,7 @@ PYTHON ?= python3
 
 test:
 	PYTHONPATH=. $(PYTHON) -m unittest discover -s opensn/tests -t . -v
-	PYTHONPATH=. $(PYTHON) -m unittest tests.test_standard_smoke tests.test_standard_fixes -v
+	PYTHONPATH=. $(PYTHON) -m unittest tests.test_standard_smoke tests.test_standard_fixes tests.test_standard_declarative -v
 
 check:
 	$(PYTHON) opensn/tools/check_contract.py

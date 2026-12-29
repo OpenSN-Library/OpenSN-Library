@@ -24,7 +24,7 @@ OPENSN_ETCD_ENDPOINTS=10.0.0.1:2379 python3 main.py
 # 或 ETCD_ADDR=10.0.0.1 ETCD_PORT=2379 python3 main.py
 ```
 
-可选环境变量：`STEP_SECOND`、`POLAR_THRESHOLD_DEG`、`BANDWIDTH_BPS`、`LOSS_RATIO`。
+可选环境变量：`STEP_SECOND`、`POLAR_THRESHOLD_DEG`、`BANDWIDTH_BPS`、`LOSS_RATIO`、`OPENSN_RUN_ID`、`OPENSN_CONTROLLER_TTL`。
 
 ## 和旧版 Standard 的差异
 
@@ -48,3 +48,19 @@ OPENSN_ETCD_ENDPOINTS=10.0.0.1:2379 python3 main.py
 - etcd 里只有"期望状态"，daemon 不回写实际运行状态。本控制器只保证"已经写入"，
   容器/网卡是否真的生效请查 daemon 日志、`docker ps`、`tc qdisc show`。
 - 指标在 InfluxDB 里，不在本 SDK 的范围。
+
+
+## 新版 Python SDK 适配（StandardSession）
+
+`main.py` 默认使用 `StandardSession` 适配新版声明式 SDK：
+
+- 首次启动若控制模式未初始化，显式写入 `/opensn/control/v1/mode = manual`；
+- 随后按 `OPENSN_RUN_ID`（默认 `standard-<随机后缀>`）获取 `managed:<run>` 租约，
+  后台续租，进程内所有写操作（位置、链路参数、地址、容器配置、建链/删链）先进入
+  `Workspace` 本地草稿，每个步骤通过 `Controller.plan/commit` 以受控事务提交；
+- 正常退出时显式 `handoff()` 交还 manual 模式；若环境已被其他 run 托管则拒绝启动；
+- `setup/step_once/AddressPool/container_config` 仍可通过鸭子类型直接用于新
+  `StandardSession`，旧 `OpenSN` 手动客户端仍兼容（受同一控制面写权限守卫）。
+
+可选环境变量：`OPENSN_RUN_ID` 指定 run 名称；`OPENSN_CONTROLLER_TTL` 可设租约
+TTL（秒，默认 15）。控制器需要 etcd 中已存在目标拓扑实例/链路（上传启动后运行）。

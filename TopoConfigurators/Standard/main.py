@@ -7,7 +7,8 @@
 from datetime import datetime
 from typing import Optional
 
-from opensn import OpenSN
+from opensn import Controller, OpenSN
+from session import StandardSession
 
 import container_config
 from addressing import AddressPool
@@ -46,6 +47,8 @@ def setup(sn: OpenSN, pool: Optional[AddressPool] = None) -> int:
         # 地址可能刚补上，因此总是重推一次配置，确保容器拿到最新链路地址
         inst.push_config(container_config.build(sn, inst))
         pushed += 1
+    if hasattr(sn, "flush"):
+        sn.flush()
     print(f"平台就绪：{len(sn.nodes.list())} 台机器，{len(sn.instances.started())} 个已启动实例，补链路地址 {assigned} 条，下发配置 {pushed} 份")
     return pushed
 
@@ -100,8 +103,61 @@ def step_once(sn: OpenSN, step, pool: AddressPool) -> None:
         )
 
 
-def main(sn: Optional[OpenSN] = None) -> None:
-    client = sn or OpenSN.from_env()
+def _run_steps(session, pool) -> None:
+    for step in session.steps(interval=STEP_SECOND):
+        step_once(session, step, pool)
+
+
+def main(sn=None) -> None:
+    """运行 Standard 控制器。
+
+    不传参数时使用新版声明式 SDK 的 StandardSession：首次自动显式初始化 manual 并
+    获取 managed:<run> 写入租约，所有修改经本地草稿/差量计划/受控事务提交，正常退出
+    显式交还控制权。传入旧 OpenSN 客户端时保留原有手动版兼容路径；传入已配置的
+    Controller 时复用它已有的控制会话。
+    """
+    if sn is None:
+        session = StandardSession.from_env()
+        session.start()
+        normal_exit = False
+        try:
+            pool = AddressPool(session)
+            setup(session, pool)
+            _run_steps(session, pool)
+            normal_exit = True
+        except KeyboardInterrupt:
+            normal_exit = True
+        finally:
+            if normal_exit:
+                session.handoff()
+            session.close()
+        return
+
+    if isinstance(sn, StandardSession):
+        session = sn
+        if not session._started:
+            session.start()
+        pool = AddressPool(session)
+        setup(session, pool)
+        try:
+            _run_steps(session, pool)
+        finally:
+            session.flush()
+        return
+
+    if isinstance(sn, Controller):
+        session = StandardSession(controller=sn)
+        session.start()
+        pool = AddressPool(session)
+        setup(session, pool)
+        try:
+            _run_steps(session, pool)
+        finally:
+            session.flush()
+        return
+
+    # 兼容旧 OpenSN 客户端（手动模式或外部已初始化的环境）
+    client = sn
     pool = AddressPool(client)
     setup(client, pool)
     try:

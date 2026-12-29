@@ -144,3 +144,17 @@ OPENSN_ETCD_TEST_ENDPOINT=http://127.0.0.1:<port> go test -vet=off -count=1 ./pk
    带模式版本比较的受控事务；节点重注册/后台服务与 etcd 凭据隔离需部署侧联测。
 5. **大规模分片/性能**：66 位置帧与分片清单恢复已验证；跨主机统一生效、批量分片性能
    与 4096 链路全提交的 head 体积/性能仍需压测。
+
+
+## 6. Standard 控制器适配新版 SDK
+
+- 新增 `TopoConfigurators/Standard/session.py`：`StandardSession` 使用新版
+  `Controller + Workspace` 持有 `managed:<run>` 租约并维护本地 Base/Draft/View；
+  首次无控制模式时显式初始化 `manual`，正常退出显式 `handoff()`。
+- `Standard/main.py`：`main()` 默认运行 `StandardSession`；位置、链路参数、
+  地址更新、容器配置、建链/删链统一进入草稿并按步骤 `plan/commit` 受控提交；
+  `setup` 结束显式 `flush`；停止/换星/配置写入按同一事务计划提交。传入旧
+  `OpenSN` 或已配置 `Controller` 时保持兼容入口。
+- 回归测试：`tests/test_standard_declarative.py` 覆盖首次初始化 manual→managed、
+  setup 地址分配与配置下发、step 位置/参数写入、换星链路重建与地址复用、
+  双控制器互斥与 handoff 交还；旧 Standard 冒烟/修复测试保持通过。
