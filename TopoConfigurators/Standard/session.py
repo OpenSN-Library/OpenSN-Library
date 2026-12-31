@@ -314,6 +314,7 @@ class _StepPositions:
                 "longitude": float(position.longitude),
                 "altitude": float(position.altitude),
             }
+        self._session._ensure_capacity([f"/position/{instance_id}"])
         self._session.workspace.declare_replace(f"/position/{instance_id}", payload)
 
 
@@ -412,6 +413,8 @@ class StandardSession:
         self.emulation = _Emulation(self)
         self._started = False
         self._handed_off = False
+        # 单事务预算（保留控制面比较/回执开销余量）：草稿键数约 2 操作/键
+        self.max_stage_keys = int(os.getenv("OPENSN_STANDARD_STAGE_KEYS", "55"))
         if auto_start:
             self.start()
 
@@ -474,6 +477,14 @@ class StandardSession:
             self.start()
         return _Steps(self, interval)
 
+    def _ensure_capacity(self, keys) -> None:
+        keys = set(keys)
+        if not keys:
+            return
+        new_count = sum(1 for key in keys if key not in self.workspace.draft.entries)
+        if self.workspace.dirty and len(self.workspace.draft.entries) + new_count > self.max_stage_keys:
+            self.flush()
+
     def flush(self):
         if not self.workspace.dirty:
             return None
@@ -516,11 +527,13 @@ class StandardSession:
     # ---- 草稿写操作 ----
     def stage_instance_config(self, inst: InstanceView, content) -> None:
         key = f"/instance_config/node_{int(inst.node_index)}/{inst.instance_id}"
+        self._ensure_capacity([key])
         self.workspace.declare_replace(key, content)
 
     def stage_link_update(self, link: _Link, fields: Dict[str, Any]) -> None:
         if not link._records:
             raise NotFound("link", link.link_id)
+        self._ensure_capacity([record_key for record_key, _n, _r in link._records])
         for record_key, _node_index, raw in link._records:
             patch = dict(fields)
             # 顶层单条记录的 node_index 不被公共字段覆盖
@@ -539,6 +552,7 @@ class StandardSession:
         side=None,
     ) -> None:
         node_indexes = link._node_indexes(side)
+        self._ensure_capacity([f"/node_{node_index}/link_parameter/{link.link_id}" for node_index in node_indexes])
         for node_index in node_indexes:
             key = f"/node_{node_index}/link_parameter/{link.link_id}"
             raw = self.workspace.view.obj(key)
@@ -561,6 +575,12 @@ class StandardSession:
     def stage_link_remove(self, link: _Link) -> None:
         if not link._records:
             raise NotFound("link", link.link_id)
+        keys = []
+        for record_key, node_index, _raw in link._records:
+            keys.extend([record_key, f"/node_{node_index}/link_parameter/{link.link_id}"])
+        for end in link.end_infos:
+            keys.append(f"/node_{int(end.end_node_index)}/instances/{end.instance_id}")
+        self._ensure_capacity(keys)
         for record_key, node_index, _raw in link._records:
             self.workspace.declare_delete(record_key)
             self.workspace.declare_delete(f"/node_{node_index}/link_parameter/{link.link_id}")
@@ -606,8 +626,17 @@ class StandardSession:
         if len(address_infos) != 2:
             raise ValidationError("address_infos", address_infos, "must be a 2-element array")
         link_id = _new_id()
-        link_index = self._alloc_link_index()
         cross = int(a.node_index) != int(b.node_index)
+        planned_keys = ["/next_link_index"]
+        planned_keys.append(f"/node_{int(a.node_index)}/links/{link_id}")
+        if cross:
+            planned_keys.append(f"/node_{int(b.node_index)}/links/{link_id}")
+        planned_keys.extend([
+            f"/node_{int(a.node_index)}/instances/{a.instance_id}",
+            f"/node_{int(b.node_index)}/instances/{b.instance_id}",
+        ])
+        self._ensure_capacity(planned_keys)
+        link_index = self._alloc_link_index()
         end_infos = [
             {"instance_id": a.instance_id, "instance_type": a.type, "end_node_index": int(a.node_index)},
             {"instance_id": b.instance_id, "instance_type": b.type, "end_node_index": int(b.node_index)},

@@ -1237,40 +1237,57 @@ class Controller:
             nbytes += sum(cmp_bytes(c) for c in comps)
             return ops, nbytes
 
-        position_writes = [w for w in plan.writes if w.key.startswith("/position/")]
-        core_writes = [w for w in plan.writes if not w.key.startswith("/position/")]
-        if not position_writes:
-            raise TooLarge(plan.op_count, max_ops, "ops")
-        core_compares = [c for w in core_writes for c in compare_map.get(w.key, [])] + dep_compares
-        if core_writes:
-            ops, nbytes = cost(core_writes, core_compares)
+        def check_fit(writes: Sequence[PlanWrite], comps: Sequence[Compare]) -> None:
+            ops, nbytes = cost(writes, comps)
             if ops > max_ops:
                 raise TooLarge(ops, max_ops, "ops")
             if nbytes > max_bytes:
                 raise TooLarge(nbytes, max_bytes, "bytes")
+
+        units: List[Tuple[List[PlanWrite], List[Compare]]] = []
+        # 结构类业务写（实例/链路记录/配置等）保持为一个原子组
+        other_writes = [
+            w for w in plan.writes
+            if not w.key.startswith("/position/") and "/link_parameter/" not in w.key
+        ]
+        if other_writes:
+            other_compares = [c for w in other_writes for c in compare_map.get(w.key, [])]
+            units.append((list(other_writes), other_compares))
+        # 同一逻辑链路的两端 link_parameter 成对更新保持原子，不同链路可独立分片
+        link_groups: Dict[str, List[PlanWrite]] = {}
+        for w in plan.writes:
+            if "/link_parameter/" in w.key:
+                link_id = w.key.split("/link_parameter/", 1)[1]
+                link_groups.setdefault(link_id, []).append(w)
+        for link_id in sorted(link_groups, key=lambda k: k.encode("utf-8")):
+            ws = list(link_groups[link_id])
+            comps = [c for w in ws for c in compare_map.get(w.key, [])]
+            units.append((ws, comps))
+        # 位置更新逐条独立可分片
+        for w in plan.writes:
+            if w.key.startswith("/position/"):
+                units.append(([w], list(compare_map.get(w.key, []))))
+        if not units:
+            raise TooLarge(plan.op_count, max_ops, "ops")
+        if dep_compares:
+            if other_writes:
+                units[0][1].extend(dep_compares)
+            else:
+                units[0][1].extend(dep_compares)
+
         shards: List[Tuple[List[PlanWrite], List[Compare]]] = []
-        if core_writes:
-            shards.append((list(core_writes), list(core_compares)))
-        pending_deps = [] if core_writes else list(dep_compares)
         cur_writes: List[PlanWrite] = []
         cur_compares: List[Compare] = []
         cur_ops = 0
         cur_bytes = 0
-        for w in position_writes:
-            add_compares = list(compare_map.get(w.key, []))
-            if pending_deps:
-                add_compares.extend(pending_deps)
-                pending_deps = []
-            ops, nbytes = cost([w], add_compares)
-            if ops > max_ops:
-                raise TooLarge(ops, max_ops, "ops")
-            if nbytes > max_bytes:
-                raise TooLarge(nbytes, max_bytes, "bytes")
+        for ws, comps in units:
+            check_fit(ws, comps)
+            ops, nbytes = cost(ws, comps)
             if cur_writes and (cur_ops + ops > max_ops or cur_bytes + nbytes > max_bytes):
                 shards.append((cur_writes, cur_compares))
                 cur_writes, cur_compares, cur_ops, cur_bytes = [], [], 0, 0
-            cur_writes.append(w)
-            cur_compares.extend(add_compares)
+            cur_writes.extend(ws)
+            cur_compares.extend(comps)
             cur_ops += ops
             cur_bytes += nbytes
         if cur_writes:

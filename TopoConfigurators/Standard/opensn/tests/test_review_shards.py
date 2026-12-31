@@ -127,6 +127,38 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(head["commit_seq"], 1)
         self.assertNotIn("pending_shards", head)
 
+    def test_link_parameter_pairs_are_never_split_across_shards(self):
+        store = MemoryEtcd()
+        for i in range(10):
+            store.seed(f"/node_0/link_parameter/l{i}", json.dumps({"connect": 1, "delay": 1000, "loss": 0, "bandwidth": 1000000}))
+            store.seed(f"/node_1/link_parameter/l{i}", json.dumps({"connect": 1, "delay": 1000, "loss": 0, "bandwidth": 1000000}))
+        ctl = Controller(store=store, keepalive=False, allow_shards=True, max_txn_ops=8,
+                         prefixes=["/node_", "/position"])
+        ctl.initialize_manual()
+        ctl.acquire("r1", ttl=30)
+        ctl.sync()
+        for i in range(10):
+            ctl.declare_patch(f"/node_0/link_parameter/l{i}", {"delay": 1500 + i})
+            ctl.declare_patch(f"/node_1/link_parameter/l{i}", {"delay": 1500 + i})
+        plan = ctl.plan()
+        self.assertGreater(plan.op_count, 8)
+        res = ctl.commit(plan, op_id=plan.id)
+        self.assertEqual(res.status, "complete")
+        self.assertGreater(len(res.confirmed_parts), 1)
+        manifest = json.loads(store.get(shard_manifest_key("r1", plan.id))[0])
+        seen = {}
+        lid_parts = {}
+        for part in manifest["parts"]:
+            for write in part["writes"]:
+                lid = write["key"].split("/link_parameter/", 1)[1]
+                node = write["key"].split("/", 2)[1]
+                seen.setdefault(lid, set()).add(node)
+                lid_parts.setdefault(lid, set()).add(int(part["index"]))
+        self.assertEqual(len(seen), 10)
+        self.assertTrue(all(nodes == {"node_0", "node_1"} for nodes in seen.values()))
+        self.assertTrue(all(len(parts) == 1 for parts in lid_parts.values()), "paired link parameter sides split across shards")
+        ctl.handoff()
+
     def test_new_controller_resumes_partial_shards_from_manifest(self):
         store, c1 = make_ctl(66, allow_shards=True)
         c1.stage(position_frame(66))
